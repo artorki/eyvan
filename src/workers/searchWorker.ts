@@ -9,6 +9,7 @@ import { normalizePersian } from '../utils/persian';
 import {
   extractMatchSnippet,
   fastMatchPreNormalized,
+  fastStripSearchMarks,
   fastUnifyAlef,
   getPoetSearchPriority,
   prepareSearchNeedle,
@@ -67,11 +68,19 @@ interface ActiveQueryState {
   phase: 1 | 2;
   done: boolean;
   totalMatches: number;
-  matchesByPoet: Map<string, SearchResultItem[]>;
+  matchedPoetSlugs: Set<string>;
+  pendingByPoet: Map<string, SearchResultItem[]>;
+  pendingCount: number;
+  sortedPendingPoets: string[];
+  sortedPendingDirty: boolean;
+  pendingCursor: number;
+  emittedItems: SearchResultItem[];
+  lastPostedItemCount: number;
 }
 
 const workerScope = self as unknown as WorkerScope;
 
+const PAGE_SIZE = 15;
 const GLOBAL_CONCURRENCY = 24;
 const POET_SHARD_CONCURRENCY = 24;
 const MAX_POET_SHARD_CACHE = 900;
@@ -137,7 +146,10 @@ function startGlobalShardsLoad(): Promise<void> {
             for (let k = 0; k < payload.items.length; k++) {
               const item = payload.items[k];
               indexedItems.push(item);
-              indexedNorms.push([fastUnifyAlef(item[4]), fastUnifyAlef(item[5])]);
+              indexedNorms.push([
+                fastUnifyAlef(fastStripSearchMarks(item[4])),
+                fastUnifyAlef(fastStripSearchMarks(item[5])),
+              ]);
               titleByPoemId.set(item[0], item[4]);
             }
             notifyGlobalProgress();
@@ -183,6 +195,13 @@ async function fetchPoetShard(
     const res = await fetch(url, { signal });
     if (!res.ok) return null;
     const data = (await res.json()) as PoetSearchShardPayload;
+    if (data?.items) {
+      for (let i = 0; i < data.items.length; i++) {
+        const item = data.items[i];
+        item[3] = fastStripSearchMarks(item[3]);
+        item[4] = fastStripSearchMarks(item[4]);
+      }
+    }
     if (poetShardCache.size >= MAX_POET_SHARD_CACHE) {
       const oldestKey = poetShardCache.keys().next().value;
       if (oldestKey) poetShardCache.delete(oldestKey);
@@ -199,67 +218,87 @@ function recordMatchedItem(
   item: SearchResultItem,
 ): void {
   state.totalMatches += 1;
-  let bucket = state.matchesByPoet.get(item.poetSlug);
+  state.matchedPoetSlugs.add(item.poetSlug);
+  let bucket = state.pendingByPoet.get(item.poetSlug);
   if (!bucket) {
     bucket = [];
-    state.matchesByPoet.set(item.poetSlug, bucket);
+    state.pendingByPoet.set(item.poetSlug, bucket);
+    state.sortedPendingDirty = true;
   }
   const maxPerPoet =
-    state.matchesByPoet.size <= 15 ? MAX_STORED_PER_POET_FEW : MAX_STORED_PER_POET_MANY;
+    state.matchedPoetSlugs.size <= 15 ? MAX_STORED_PER_POET_FEW : MAX_STORED_PER_POET_MANY;
   if (bucket.length < maxPerPoet) {
     bucket.push(item);
+    state.pendingCount += 1;
   }
 }
 
-function buildDiversePage(
-  state: ActiveQueryState,
-  limit: number,
-): { items: SearchResultItem[]; hasMore: boolean } {
-  const poetSlugs = Array.from(state.matchesByPoet.keys()).sort((a, b) => {
+function sortPoetSlugs(slugs: Iterable<string>): string[] {
+  return Array.from(slugs).sort((a, b) => {
     const pa = getPoetSearchPriority(a);
     const pb = getPoetSearchPriority(b);
     if (pa !== pb) return pa - pb;
     return a.localeCompare(b);
   });
-
-  let totalStored = 0;
-  for (const slug of poetSlugs) {
-    totalStored += state.matchesByPoet.get(slug)!.length;
-  }
-
-  const items: SearchResultItem[] = [];
-  let round = 0;
-  while (items.length < limit) {
-    let addedInRound = false;
-    for (let i = 0; i < poetSlugs.length && items.length < limit; i++) {
-      const list = state.matchesByPoet.get(poetSlugs[i])!;
-      if (round < list.length) {
-        items.push(list[round]);
-        addedInRound = true;
-      }
-    }
-    if (!addedInRound) break;
-    round++;
-  }
-
-  return {
-    items,
-    hasMore: items.length < totalStored,
-  };
 }
 
-function postQueryResults(state: ActiveQueryState): void {
+function flushPendingToEmitted(state: ActiveQueryState): void {
+  while (state.emittedItems.length < state.limit && state.pendingCount > 0) {
+    if (state.sortedPendingDirty) {
+      state.sortedPendingPoets = sortPoetSlugs(state.pendingByPoet.keys());
+      state.sortedPendingDirty = false;
+      state.pendingCursor = 0;
+    }
+    const poets = state.sortedPendingPoets;
+    if (poets.length === 0) break;
+
+    let scannedEmpty = 0;
+    let added = false;
+    while (scannedEmpty < poets.length && state.emittedItems.length < state.limit) {
+      const slug = poets[state.pendingCursor % poets.length];
+      state.pendingCursor = (state.pendingCursor + 1) % poets.length;
+      const bucket = state.pendingByPoet.get(slug);
+      if (bucket && bucket.length > 0) {
+        const nextItem = bucket.shift()!;
+        state.emittedItems.push(nextItem);
+        state.pendingCount -= 1;
+        added = true;
+        if (bucket.length === 0) {
+          state.pendingByPoet.delete(slug);
+          state.sortedPendingDirty = true;
+        }
+        break;
+      }
+      scannedEmpty++;
+    }
+    if (!added) break;
+  }
+}
+
+function postQueryResults(state: ActiveQueryState, forceFull = false): void {
   if (activeRequestId !== state.requestId) return;
-  const { items, hasMore } = buildDiversePage(state, state.limit);
+  flushPendingToEmitted(state);
+
+  const totalEmitted = state.emittedItems.length;
+  const emittableCount =
+    state.done || forceFull || totalEmitted <= PAGE_SIZE
+      ? totalEmitted
+      : Math.floor(totalEmitted / PAGE_SIZE) * PAGE_SIZE;
+
+  state.lastPostedItemCount = Math.max(state.lastPostedItemCount, emittableCount);
+  const safeSliceEnd = state.done
+    ? totalEmitted
+    : Math.min(totalEmitted, state.lastPostedItemCount);
+
   workerScope.postMessage({
     type: 'results',
     requestId: state.requestId,
-    items,
+    items: state.emittedItems.slice(0, safeSliceEnd),
     phase: state.phase,
     done: state.done,
     totalMatches: state.totalMatches,
-    matchedPoetCount: state.matchesByPoet.size,
-    hasMore,
+    matchedPoetCount: state.matchedPoetSlugs.size,
+    hasMore: state.pendingCount > 0 || safeSliceEnd < totalEmitted,
   });
 }
 
@@ -435,13 +474,13 @@ workerScope.onmessage = async (event: MessageEvent<WorkerInbound>) => {
   if (msg.type === 'paginate') {
     if (activeQueryState && activeQueryState.requestId === msg.requestId) {
       activeQueryState.limit = Math.max(activeQueryState.limit, msg.limit);
-      postQueryResults(activeQueryState);
+      postQueryResults(activeQueryState, true);
     }
     return;
   }
 
   if (msg.type === 'query') {
-    const { requestId, query, limit = 20, phase2DelayMs = 160 } = msg;
+    const { requestId, query, limit = 75, phase2DelayMs = 160 } = msg;
     activeRequestId = requestId;
     activeAbortController?.abort();
     const abortController = new AbortController();
@@ -472,7 +511,14 @@ workerScope.onmessage = async (event: MessageEvent<WorkerInbound>) => {
       phase: 1,
       done: false,
       totalMatches: 0,
-      matchesByPoet: new Map(),
+      matchedPoetSlugs: new Set(),
+      pendingByPoet: new Map(),
+      pendingCount: 0,
+      sortedPendingPoets: [],
+      sortedPendingDirty: false,
+      pendingCursor: 0,
+      emittedItems: [],
+      lastPostedItemCount: 0,
     };
     activeQueryState = state;
 
@@ -540,7 +586,7 @@ workerScope.onmessage = async (event: MessageEvent<WorkerInbound>) => {
     // Always run Phase 2 across all 738 poet shards (280 poets) for queries >= 2 chars
     // so full-text matches beyond first couplets and accurate corpus counts are never skipped.
     const shouldRunPhase2 =
-      query.trim().length >= 2 && poetShardJobs.length > 0;
+      norm.length >= 2 && poetShardJobs.length > 0;
 
     if (!shouldRunPhase2) {
       state.done = true;

@@ -92,12 +92,14 @@ export function PoemReader({
 
   const [selectedCoupletIdx, setSelectedCoupletIdx] = useState<number | null>(null);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  const [copiedFullPoem, setCopiedFullPoem] = useState(false);
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set());
   const [contribContext, setContribContext] = useState<ContributionModalContext | null>(null);
   const [suppRefreshToken, setSuppRefreshToken] = useState<number>(0);
 
   const wordReqIdRef = useRef(0);
   const analysisReqIdRef = useRef(0);
+  const fullPoemCopyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (bookSlug) {
@@ -184,7 +186,20 @@ export function PoemReader({
     setSelectedCoupletIdx(null);
     setMarginalia({ kind: 'closed' });
     setActiveWordKey(null);
+    if (fullPoemCopyTimerRef.current !== null) {
+      window.clearTimeout(fullPoemCopyTimerRef.current);
+      fullPoemCopyTimerRef.current = null;
+    }
+    setCopiedFullPoem(false);
   }, [activePoem?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (fullPoemCopyTimerRef.current !== null) {
+        window.clearTimeout(fullPoemCopyTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (resolvingBook || loading || !activePoem || activePoem.id !== poemId) {
@@ -638,6 +653,40 @@ export function PoemReader({
     }
   };
 
+  const handleCopyFullPoem = async () => {
+    if (!activePoem) return;
+    const fullPoemText = displayedCouplets
+      .map(([a, b]) => (b ? `${a}\n${b}` : a))
+      .filter(Boolean)
+      .join('\n\n');
+    const poetTag = `#${poet.name.trim().replace(/\s+/g, '_')}`;
+    const formatted = `${fullPoemText}\n\n${poetTag} (${activePoem.title})\n\nartorki.github.io/eyvan`;
+    try {
+      await navigator.clipboard.writeText(formatted);
+      if (fullPoemCopyTimerRef.current !== null) {
+        window.clearTimeout(fullPoemCopyTimerRef.current);
+      }
+      setCopiedFullPoem(true);
+      fullPoemCopyTimerRef.current = window.setTimeout(() => {
+        fullPoemCopyTimerRef.current = null;
+        setCopiedFullPoem(false);
+      }, 1800);
+      recordStrongSignal(
+        {
+          poetSlug: poet.slug,
+          poetName: poet.name,
+          poemId: activePoem.id,
+          form: activePoem.form,
+          meterName: activePoem.meter_hint?.meter_name ?? null,
+          themes: activePoem.themes,
+        },
+        'copy',
+      );
+    } catch {
+      // ignore
+    }
+  };
+
   const handleToggleKashkool = async (idx: number, m1: string, m2: string) => {
     if (!activePoem || !activeBook) return;
     const entryId = makeKashkoolId(poet.slug, activePoem.id, idx);
@@ -967,6 +1016,16 @@ export function PoemReader({
                   >
                     معنی و شرح شعر
                   </button>
+
+                  <span className="meta-sep">·</span>
+                  <button
+                    type="button"
+                    className="meta-action-link"
+                    data-active={copiedFullPoem}
+                    onClick={handleCopyFullPoem}
+                  >
+                    {copiedFullPoem ? 'کپی شد' : 'کپی کل شعر'}
+                  </button>
                 </div>
               </header>
 
@@ -1222,6 +1281,14 @@ export function PoemReader({
 
               {!settings.zenMode && (
                 <div style={{ display: 'flex', justifyContent: 'center', gap: '0.6rem', flexWrap: 'wrap', marginTop: '1.5rem' }}>
+                  <button
+                    type="button"
+                    className="editorial-btn"
+                    onClick={handleCopyFullPoem}
+                  >
+                    {copiedFullPoem ? <Check size={14} /> : <Copy size={14} />}
+                    <span>{copiedFullPoem ? 'کپی شد' : 'کپی کل شعر'}</span>
+                  </button>
                   <button
                     type="button"
                     className="editorial-btn"

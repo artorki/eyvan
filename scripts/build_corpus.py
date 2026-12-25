@@ -68,7 +68,10 @@ EXCLUDED_MISSING_EPUBS_LOWER: Dict[str, str] = {
 # Persian Text Normalization (Dual Storage)
 # ---------------------------------------------------------------------------
 
-DIACRITICS_RE = re.compile(r"[\u064b-\u065f\u0670\u06d6-\u06ed\u0640]")
+HONORIFIC_MARKS_RE = re.compile(r"[\u0610-\u0617]")
+DIACRITICS_RE = re.compile(
+    r"[\u0300-\u036f\u0618-\u061a\u0640\u064b-\u065f\u0670\u06d6-\u06ed\u0897-\u089f\u08d3-\u08ff]"
+)
 BIDI_CONTROL_RE = re.compile(r"[\u202a-\u202e\u2066-\u2069]")
 WHITESPACE_RE = re.compile(r"[ \t\r\f\v]+")
 EDGE_PUNCT_RE = re.compile(r"^[\s\u200c\u200d\u200f\u200e.,،؛:؟!«»\"'()\[\]{}\-—–…□*•·]+|[\s\u200c\u200d\u200f\u200e.,،؛:؟!«»\"'()\[\]{}\-—–…□*•·]+$")
@@ -96,6 +99,7 @@ def normalize_persian(text: str, unify_alef: bool = True) -> str:
     """
     t = text.replace("\xa0", " ").replace("\ufeff", "")
     t = re.sub(r"[\u200b\u200e\u200f]", "\u200c", t)
+    t = HONORIFIC_MARKS_RE.sub(" ", t)
     t = DIACRITICS_RE.sub("", t)
     t = (
         t.replace("ي", "ی")

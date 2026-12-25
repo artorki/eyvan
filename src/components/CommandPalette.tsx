@@ -3,6 +3,10 @@ import { Search, X } from 'lucide-react';
 import type { CorpusManifest, SearchResultItem } from '../types/corpus';
 import { resolveAppBaseUrl } from '../utils/baseUrl';
 import { includesPersianLoose, normalizePersian, toPersianDigits } from '../utils/persian';
+import { SearchPagination } from './SearchPagination';
+
+const PAGE_SIZE = 15;
+const BUFFER_STEP = PAGE_SIZE * 5;
 
 interface CommandPaletteProps {
   open: boolean;
@@ -18,13 +22,16 @@ export function CommandPalette({ open, prewarm = false, manifest, onClose, onSel
   const [poemTotalMatches, setPoemTotalMatches] = useState(0);
   const [poemPoetCount, setPoemPoetCount] = useState(0);
   const [poemHasMore, setPoemHasMore] = useState(false);
-  const [poemLimit, setPoemLimit] = useState(20);
+  const [poemLimit, setPoemLimit] = useState(BUFFER_STEP);
+  const [currentPage, setCurrentPage] = useState(1);
   const [isSearchingPoems, setIsSearchingPoems] = useState(false);
   const [selectedIdx, setSelectedIdx] = useState(0);
 
   const inputRef = useRef<HTMLInputElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
   const workerRef = useRef<Worker | null>(null);
   const reqIdRef = useRef(0);
+  const pendingAdvancePageRef = useRef<number | null>(null);
 
   // Initialize search Web Worker once when Command Palette is opened or prewarmed
   useEffect(() => {
@@ -98,7 +105,9 @@ export function CommandPalette({ open, prewarm = false, manifest, onClose, onSel
       setPoemTotalMatches(0);
       setPoemPoetCount(0);
       setPoemHasMore(false);
-      setPoemLimit(20);
+      setPoemLimit(BUFFER_STEP);
+      setCurrentPage(1);
+      pendingAdvancePageRef.current = null;
       setIsSearchingPoems(false);
     }
   }, [open]);
@@ -125,31 +134,35 @@ export function CommandPalette({ open, prewarm = false, manifest, onClose, onSel
     }));
   }, [manifest.poets, query]);
 
-  // Trigger Web Worker poem search when query >= 2 chars
+  // Trigger Web Worker poem search when normalized query >= 2 chars
   useEffect(() => {
     if (!open) return;
     const trimmed = query.trim();
-    if (trimmed.length < 2 || !workerRef.current) {
+    if (normalizePersian(trimmed).length < 2 || !workerRef.current) {
       const cancelId = ++reqIdRef.current;
       workerRef.current?.postMessage({ type: 'cancel', requestId: cancelId });
       setPoemResults([]);
       setPoemTotalMatches(0);
       setPoemPoetCount(0);
       setPoemHasMore(false);
-      setPoemLimit(20);
+      setPoemLimit(BUFFER_STEP);
+      setCurrentPage(1);
+      pendingAdvancePageRef.current = null;
       setIsSearchingPoems(false);
       return;
     }
 
     const nextReqId = ++reqIdRef.current;
-    setPoemLimit(20);
+    setPoemLimit(BUFFER_STEP);
+    setCurrentPage(1);
+    pendingAdvancePageRef.current = null;
     setIsSearchingPoems(true);
     const timer = window.setTimeout(() => {
       workerRef.current?.postMessage({
         type: 'query',
         requestId: nextReqId,
         query: trimmed,
-        limit: 20,
+        limit: BUFFER_STEP,
         phase2DelayMs: 160,
       });
     }, 50);
@@ -157,9 +170,12 @@ export function CommandPalette({ open, prewarm = false, manifest, onClose, onSel
     return () => window.clearTimeout(timer);
   }, [open, query]);
 
-  const handleLoadMorePoems = () => {
+  const handleLoadMorePoems = (advanceToNextPage = false) => {
     if (!workerRef.current) return;
-    const nextLimit = poemLimit + 20;
+    if (advanceToNextPage) {
+      pendingAdvancePageRef.current = readyPageCount + 1;
+    }
+    const nextLimit = poemLimit + BUFFER_STEP;
     setPoemLimit(nextLimit);
     workerRef.current.postMessage({
       type: 'paginate',
@@ -173,13 +189,43 @@ export function CommandPalette({ open, prewarm = false, manifest, onClose, onSel
     [poetResults, poemResults],
   );
 
+  // Only expose a new page once its full 15 results are ready (or once search finishes)
+  const readyPageCount = isSearchingPoems
+    ? combined.length === 0
+      ? 0
+      : Math.max(1, Math.floor(combined.length / PAGE_SIZE))
+    : Math.ceil(combined.length / PAGE_SIZE);
+
+  const safePage = readyPageCount > 0 ? Math.min(currentPage, readyPageCount) : 1;
+  const pageStart = (safePage - 1) * PAGE_SIZE;
+  const pageItems = combined.slice(pageStart, pageStart + PAGE_SIZE);
+
+  useEffect(() => {
+    const pending = pendingAdvancePageRef.current;
+    if (pending !== null && readyPageCount >= pending) {
+      pendingAdvancePageRef.current = null;
+      setCurrentPage(pending);
+      setSelectedIdx(0);
+      resultsRef.current?.scrollTo({ top: 0 });
+    }
+  }, [readyPageCount]);
+
+  const handlePageChange = (nextPage: number) => {
+    pendingAdvancePageRef.current = null;
+    setCurrentPage(nextPage);
+    setSelectedIdx(0);
+    resultsRef.current?.scrollTo({ top: 0 });
+  };
+
   useEffect(() => {
     setSelectedIdx(0);
+    setCurrentPage(1);
+    pendingAdvancePageRef.current = null;
   }, [query]);
 
   useEffect(() => {
-    setSelectedIdx((prev) => (combined.length === 0 ? 0 : Math.min(prev, combined.length - 1)));
-  }, [combined.length]);
+    setSelectedIdx((prev) => (pageItems.length === 0 ? 0 : Math.min(prev, pageItems.length - 1)));
+  }, [pageItems.length]);
 
   if (!open) return null;
 
@@ -191,19 +237,19 @@ export function CommandPalette({ open, prewarm = false, manifest, onClose, onSel
     }
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setSelectedIdx((prev) => (combined.length ? (prev + 1) % combined.length : 0));
+      setSelectedIdx((prev) => (pageItems.length ? (prev + 1) % pageItems.length : 0));
       return;
     }
     if (e.key === 'ArrowUp') {
       e.preventDefault();
       setSelectedIdx((prev) =>
-        combined.length ? (prev - 1 + combined.length) % combined.length : 0,
+        pageItems.length ? (prev - 1 + pageItems.length) % pageItems.length : 0,
       );
       return;
     }
-    if (e.key === 'Enter' && combined[selectedIdx]) {
+    if (e.key === 'Enter' && pageItems[selectedIdx]) {
       e.preventDefault();
-      onSelect(combined[selectedIdx]);
+      onSelect(pageItems[selectedIdx]);
       onClose();
     }
   };
@@ -239,13 +285,13 @@ export function CommandPalette({ open, prewarm = false, manifest, onClose, onSel
           </button>
         </div>
 
-        <div className="command-results" role="listbox">
-          {combined.length === 0 && !isSearchingPoems ? (
+        <div ref={resultsRef} className="command-results" role="listbox">
+          {pageItems.length === 0 && !isSearchingPoems ? (
             <div style={{ padding: '2rem 1rem', textAlign: 'center', color: 'var(--ink-muted)' }}>
               نتیجه‌ای برای «{query}» یافت نشد.
             </div>
           ) : (
-            combined.map((item, idx) => (
+            pageItems.map((item, idx) => (
               <button
                 key={`${item.kind}-${item.poetSlug}-${item.poemId ?? idx}`}
                 type="button"
@@ -269,30 +315,33 @@ export function CommandPalette({ open, prewarm = false, manifest, onClose, onSel
               </button>
             ))
           )}
-          {poemHasMore && (
-            <div style={{ padding: '0.75rem 1rem', display: 'flex', justifyContent: 'center' }}>
-              <button
-                type="button"
-                className="editorial-btn"
-                onClick={handleLoadMorePoems}
-              >
-                نمایش نتایج بیشتر ({toPersianDigits(poemResults.length)} از {toPersianDigits(poemTotalMatches)})
-              </button>
-            </div>
-          )}
           {isSearchingPoems && (
             <div style={{ padding: '0.85rem 1rem', fontSize: '0.82rem', color: 'var(--accent-jade)' }}>
-              در حال جستجو در میان {toPersianDigits(manifest.stats.poem_count)} اثر از {toPersianDigits(manifest.poets.length)} سخنور...
+              {pageItems.length > 0
+                ? `در حال تکمیل نتایج و آماده‌سازی صفحات بعدی (${toPersianDigits(readyPageCount)} صفحه آماده)...`
+                : `در حال جستجو در میان ${toPersianDigits(manifest.stats.poem_count)} اثر از ${toPersianDigits(manifest.poets.length)} سخنور...`}
             </div>
           )}
         </div>
+
+        {(readyPageCount > 1 || poemHasMore) && (
+          <SearchPagination
+            currentPage={safePage}
+            pageCount={readyPageCount}
+            hasMore={poemHasMore}
+            isLoading={isSearchingPoems}
+            compact
+            onPageChange={handlePageChange}
+            onLoadMore={() => handleLoadMorePoems(safePage === readyPageCount)}
+          />
+        )}
 
         <div className="command-footer">
           <span>حرکت با ↑ ↓ · گشودن با Enter · بستن با Esc</span>
           <span>
             {poemTotalMatches > 0
-              ? `${toPersianDigits(combined.length)} نمایش · ${toPersianDigits(poemTotalMatches)} اثر در ${toPersianDigits(poemPoetCount)} سخنور`
-              : `${toPersianDigits(combined.length)} نتیجه`}
+              ? `صفحهٔ ${toPersianDigits(safePage)} از ${toPersianDigits(Math.max(1, readyPageCount))} · ${toPersianDigits(poemTotalMatches)} اثر در ${toPersianDigits(poemPoetCount)} سخنور`
+              : `${toPersianDigits(pageItems.length)} نتیجه`}
           </span>
         </div>
       </div>

@@ -29,6 +29,44 @@ const FEATURED_POET_SLUGS = new Set([
   'saeb',
 ]);
 
+const PERSIAN_NAME_COLLATOR = new Intl.Collator('fa', { sensitivity: 'base' });
+
+function toAsciiDigits(input: string): string {
+  return input
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
+}
+
+function getEraCenturyRange(era: string): [number, number] {
+  const normalized = toAsciiDigits(era);
+  // Prefer explicit sub-range when present (e.g. "قرن ۴ هجری (سدهٔ ۳ و ۴ - آغاز شعر فارسی)")
+  const sadehRange = normalized.match(/سدهٔ?\s*(\d+)\s*و\s*(\d+)/);
+  if (sadehRange) {
+    return [Number(sadehRange[1]), Number(sadehRange[2])];
+  }
+  const centuryMatch = normalized.match(/قرن\s*(\d+)(?:\s*و\s*(\d+))?/);
+  if (centuryMatch) {
+    const start = Number(centuryMatch[1]);
+    const end = centuryMatch[2] ? Number(centuryMatch[2]) : start;
+    return [start, end];
+  }
+  return [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY];
+}
+
+function comparePoetsAlphabetically(a: PoetMeta, b: PoetMeta): number {
+  const nameCmp = PERSIAN_NAME_COLLATOR.compare(a.name, b.name);
+  if (nameCmp !== 0) return nameCmp;
+  return a.id - b.id;
+}
+
+function comparePoetsByCentury(a: PoetMeta, b: PoetMeta): number {
+  const [aStart, aEnd] = getEraCenturyRange(a.era);
+  const [bStart, bEnd] = getEraCenturyRange(b.era);
+  if (aStart !== bStart) return aStart - bStart;
+  if (aEnd !== bEnd) return aEnd - bEnd;
+  return comparePoetsAlphabetically(a, b);
+}
+
 function matchesEraGroup(poet: PoetMeta, group: EraGroupId): boolean {
   if (group === 'all') return true;
   if (group === 'featured') return FEATURED_POET_SLUGS.has(poet.slug);
@@ -48,7 +86,7 @@ export function PoetsDirectoryView({
   const [ledgerQuery, setLedgerQuery] = useState('');
 
   const filteredPoets = useMemo(() => {
-    return manifest.poets.filter((poet) => {
+    const matching = manifest.poets.filter((poet) => {
       if (!matchesEraGroup(poet, eraGroup)) return false;
       if (!ledgerQuery.trim()) return true;
       return (
@@ -57,6 +95,9 @@ export function PoetsDirectoryView({
         includesPersianLoose(poet.bio_short, ledgerQuery)
       );
     });
+    return matching.sort(
+      eraGroup === 'all' ? comparePoetsAlphabetically : comparePoetsByCentury,
+    );
   }, [manifest.poets, eraGroup, ledgerQuery]);
 
   return (

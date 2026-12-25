@@ -8,10 +8,15 @@ export function toPersianDigits(input: number | string): string {
     .replace(/,/g, '٬');
 }
 
+export const HONORIFIC_MARKS_RE = /[\u0610-\u0617]/g;
+export const DIACRITICS_RE =
+  /[\u0300-\u036f\u0618-\u061a\u0640\u064b-\u065f\u0670\u06d6-\u06ed\u0897-\u089f\u08d3-\u08ff]/g;
+
 /** Normalize Persian input identically to Phase 1 ETL norm_text for instant matching. */
 export function normalizePersian(text: string): string {
   return text
-    .replace(/[\u064b-\u065f\u0670\u06d6-\u06ed\u0640]/g, '')
+    .replace(HONORIFIC_MARKS_RE, ' ')
+    .replace(DIACRITICS_RE, '')
     .replace(/[يیىئ]/g, 'ی')
     .replace(/[كک]/g, 'ک')
     .replace(/[ةۀ]/g, 'ه')

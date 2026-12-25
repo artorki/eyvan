@@ -7,6 +7,7 @@ import type {
 } from '../types/corpus';
 import { resolveAppBaseUrl } from '../utils/baseUrl';
 import { includesPersianLoose, isProseLikeHemistich, normalizePersian, toPersianDigits } from '../utils/persian';
+import { SearchPagination } from './SearchPagination';
 
 interface SearchStudioProps {
   manifest: CorpusManifest;
@@ -105,7 +106,8 @@ function renderHighlighted(text: string, rawQuery: string): React.ReactNode {
   );
 }
 
-const PAGE_SIZE = 80;
+const PAGE_SIZE = 15;
+const BUFFER_STEP = PAGE_SIZE * 5;
 
 export function SearchStudio({ manifest, onOpenPoem }: SearchStudioProps) {
   const [query, setQuery] = useState('');
@@ -127,11 +129,14 @@ export function SearchStudio({ manifest, onOpenPoem }: SearchStudioProps) {
   const [hasMore, setHasMore] = useState(false);
   const [exactTotals, setExactTotals] = useState(false);
   const [stage, setStage] = useState<'scanning' | 'verifying' | 'done'>('scanning');
-  const [limit, setLimit] = useState(PAGE_SIZE);
+  const [limit, setLimit] = useState(BUFFER_STEP);
+  const [currentPage, setCurrentPage] = useState(1);
   const [hasSearched, setHasSearched] = useState(false);
 
   const workerRef = useRef<Worker | null>(null);
   const reqIdRef = useRef(0);
+  const resultsTopRef = useRef<HTMLDivElement>(null);
+  const pendingAdvancePageRef = useRef<number | null>(null);
 
   const selectedPoet = useMemo(
     () => manifest.poets.find((p) => p.slug === poetSlug) ?? null,
@@ -198,7 +203,9 @@ export function SearchStudio({ manifest, onOpenPoem }: SearchStudioProps) {
     setSearching(true);
     setLoadingMore(false);
     setSubmittedQuery(query);
-    setLimit(PAGE_SIZE);
+    setLimit(BUFFER_STEP);
+    setCurrentPage(1);
+    pendingAdvancePageRef.current = null;
     setHits([]);
     setProgress({ scanned: 0, total: 0 });
     setTotalMatches(0);
@@ -221,14 +228,43 @@ export function SearchStudio({ manifest, onOpenPoem }: SearchStudioProps) {
         form,
         meter,
         theme,
-        limit: PAGE_SIZE,
+        limit: BUFFER_STEP,
       },
     });
   };
 
-  const handleLoadMore = () => {
-    if (!workerRef.current || searching || loadingMore || !hasMore) return;
-    const nextLimit = limit + PAGE_SIZE;
+  // Only expose a new page once its full 15 results are ready (or once search finishes)
+  const readyPageCount = searching
+    ? hits.length === 0
+      ? 0
+      : Math.max(1, Math.floor(hits.length / PAGE_SIZE))
+    : Math.ceil(hits.length / PAGE_SIZE);
+
+  const safePage = readyPageCount > 0 ? Math.min(currentPage, readyPageCount) : 1;
+  const pageStart = (safePage - 1) * PAGE_SIZE;
+  const pageHits = hits.slice(pageStart, pageStart + PAGE_SIZE);
+
+  useEffect(() => {
+    const pending = pendingAdvancePageRef.current;
+    if (pending !== null && readyPageCount >= pending) {
+      pendingAdvancePageRef.current = null;
+      setCurrentPage(pending);
+      resultsTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [readyPageCount]);
+
+  const handlePageChange = (nextPage: number) => {
+    pendingAdvancePageRef.current = null;
+    setCurrentPage(nextPage);
+    resultsTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleLoadMore = (advanceToNextPage = false) => {
+    if (!workerRef.current || loadingMore || !hasMore) return;
+    if (advanceToNextPage) {
+      pendingAdvancePageRef.current = readyPageCount + 1;
+    }
+    const nextLimit = limit + BUFFER_STEP;
     setLimit(nextLimit);
     setLoadingMore(true);
     setSearching(true);
@@ -249,7 +285,9 @@ export function SearchStudio({ manifest, onOpenPoem }: SearchStudioProps) {
     setForm('');
     setMeter('');
     setTheme('');
-    setLimit(PAGE_SIZE);
+    setLimit(BUFFER_STEP);
+    setCurrentPage(1);
+    pendingAdvancePageRef.current = null;
     setHits([]);
     setProgress({ scanned: 0, total: 0 });
     setTotalMatches(0);
@@ -410,6 +448,7 @@ export function SearchStudio({ manifest, onOpenPoem }: SearchStudioProps) {
       {/* Progress / Summary Bar */}
       {hasSearched && (
         <div
+          ref={resultsTopRef}
           style={{
             display: 'flex',
             justifyContent: 'space-between',
@@ -420,23 +459,26 @@ export function SearchStudio({ manifest, onOpenPoem }: SearchStudioProps) {
             borderBottom: '1px solid var(--border-strong)',
             fontSize: '0.82rem',
             color: 'var(--ink-muted)',
+            scrollMarginTop: '1rem',
           }}
         >
           <span>
             {searching
               ? stage === 'scanning'
-                ? `در حال پیمایش آثار ${poetSlug ? 'سخنور انتخابی' : `${toPersianDigits(manifest.poets.length)} سخنور`} (${toPersianDigits(progress.scanned)} از ${toPersianDigits(progress.total)})...`
-                : `در حال استخراج و تطبیق ابیات (${toPersianDigits(hits.length)} نتیجه${verifiedPoetCount > 0 ? ` در ${toPersianDigits(verifiedPoetCount)} سخنور` : ''})...`
+                ? pageHits.length > 0
+                  ? `در حال پیمایش بقیهٔ آثار (${toPersianDigits(progress.scanned)} از ${toPersianDigits(progress.total)}) · ${toPersianDigits(readyPageCount)} صفحه آماده (حداکثر ۱۵ نتیجه در هر صفحه)`
+                  : `در حال پیمایش آثار ${poetSlug ? 'سخنور انتخابی' : `${toPersianDigits(manifest.poets.length)} سخنور`} (${toPersianDigits(progress.scanned)} از ${toPersianDigits(progress.total)})...`
+                : `در حال آماده‌سازی صفحات بعدی (${toPersianDigits(hits.length)} نتیجه${verifiedPoetCount > 0 ? ` در ${toPersianDigits(verifiedPoetCount)} سخنور` : ''})...`
               : hits.length === 0
                 ? '۰ نتیجه یافت شد'
                 : !hasMore
-                  ? `${toPersianDigits(hits.length)} نتیجه در ${toPersianDigits(matchedPoetCount)} سخنور یافت شد`
+                  ? `${toPersianDigits(hits.length)} نتیجه در ${toPersianDigits(matchedPoetCount)} سخنور یافت شد · صفحهٔ ${toPersianDigits(safePage)} از ${toPersianDigits(readyPageCount)}`
                   : exactTotals
-                    ? `نمایش ${toPersianDigits(hits.length)} از ${toPersianDigits(totalMatches)} نتیجه در ${toPersianDigits(matchedPoetCount)} سخنور`
-                    : `نمایش ${toPersianDigits(hits.length)} نتیجه در ${toPersianDigits(verifiedPoetCount)} سخنور (از ${toPersianDigits(totalMatches)} اثر نامزد در ${toPersianDigits(matchedPoetCount)} سخنور)`}
+                    ? `صفحهٔ ${toPersianDigits(safePage)} از ${toPersianDigits(readyPageCount)} آماده (${toPersianDigits(hits.length)} از ${toPersianDigits(totalMatches)} نتیجه در ${toPersianDigits(matchedPoetCount)} سخنور)`
+                    : `صفحهٔ ${toPersianDigits(safePage)} از ${toPersianDigits(readyPageCount)} آماده (${toPersianDigits(hits.length)} نتیجهٔ تطبیق‌یافته از ${toPersianDigits(totalMatches)} اثر نامزد در ${toPersianDigits(matchedPoetCount)} سخنور)`}
           </span>
-          {hasMore && !searching && (
-            <span>نتایج از میان همهٔ سخنوران هم‌راستا به نوبت نمایش داده می‌شوند.</span>
+          {(readyPageCount > 1 || hasMore) && (
+            <span>حداکثر ۱۵ نتیجه در هر صفحه</span>
           )}
         </div>
       )}
@@ -449,8 +491,8 @@ export function SearchStudio({ manifest, onOpenPoem }: SearchStudioProps) {
         </div>
       ) : (
         <div>
-          {hits.map((hit, idx) => (
-            <article key={`${hit.poemId}-${hit.coupletIndex}-${idx}`} className="search-hit-row">
+          {pageHits.map((hit, idx) => (
+            <article key={`${hit.poemId}-${hit.coupletIndex}-${pageStart + idx}`} className="search-hit-row">
               <div className="search-hit-meta">
                 <div>
                   <strong style={{ color: 'var(--ink-primary)' }}>{hit.poetName}</strong> ·{' '}
@@ -515,21 +557,16 @@ export function SearchStudio({ manifest, onOpenPoem }: SearchStudioProps) {
               )}
             </article>
           ))}
-          {hasMore && (
-            <div style={{ padding: '1.5rem 0 0.5rem', display: 'flex', justifyContent: 'center' }}>
-              <button
-                type="button"
-                className="editorial-btn editorial-btn-ruby"
-                onClick={handleLoadMore}
-                disabled={searching}
-              >
-                {loadingMore
-                  ? 'در حال بارگذاری نتایج بیشتر...'
-                  : exactTotals
-                    ? `نمایش نتایج بیشتر (${toPersianDigits(hits.length)} از ${toPersianDigits(totalMatches)})`
-                    : `نمایش نتایج بیشتر (${toPersianDigits(hits.length)} نمایش‌داده‌شده)`}
-              </button>
-            </div>
+          {(readyPageCount > 1 || hasMore) && (
+            <SearchPagination
+              currentPage={safePage}
+              pageCount={readyPageCount}
+              hasMore={hasMore}
+              isLoading={searching}
+              isLoadingMore={loadingMore}
+              onPageChange={handlePageChange}
+              onLoadMore={() => handleLoadMore(safePage === readyPageCount)}
+            />
           )}
         </div>
       )}

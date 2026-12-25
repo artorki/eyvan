@@ -23,7 +23,7 @@ import type {
   ThemeEntry,
 } from '../types/corpus';
 import { normalizePersian } from './persian';
-import { includesNormalizedLoose } from './searchMatch';
+import { fastStripSearchMarks, includesNormalizedLoose } from './searchMatch';
 
 export interface RetrievedCoupletSnippet {
   index: number;
@@ -659,7 +659,9 @@ export async function retrieveAssistantGroundedContext(
     for (const { target, payload } of payloads) {
       if (!payload?.items) continue;
       for (const item of payload.items) {
-        const [poemId, bookSlug, chunkFile, titleNorm, textNorm] = item;
+        const [poemId, bookSlug, chunkFile, rawTitleNorm, rawTextNorm] = item;
+        const titleNorm = fastStripSearchMarks(rawTitleNorm);
+        const textNorm = fastStripSearchMarks(rawTextNorm);
         let score = target.isExplicitPoet ? 3 : 0;
         score += scoreTextAgainstQuery(textNorm, titleNorm, phrases, keywords);
 
@@ -706,7 +708,9 @@ export async function retrieveAssistantGroundedContext(
     for (const payload of globalPayloads) {
       if (!payload?.items) continue;
       for (const item of payload.items) {
-        const [poemId, poetSlug, bookSlug, chunkFile, titleNorm, firstCoupletNorm] = item;
+        const [poemId, poetSlug, bookSlug, chunkFile, rawTitleNorm, rawFirstCoupletNorm] = item;
+        const titleNorm = fastStripSearchMarks(rawTitleNorm);
+        const firstCoupletNorm = fastStripSearchMarks(rawFirstCoupletNorm);
         const s = scoreTextAgainstQuery(firstCoupletNorm, titleNorm, phrases, keywords);
         if (s >= 4) {
           addCandidate({

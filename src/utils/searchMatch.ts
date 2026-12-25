@@ -1,5 +1,5 @@
 import type { Couplet, ProseExcerpt } from '../types/corpus';
-import { normalizePersian } from './persian';
+import { DIACRITICS_RE, HONORIFIC_MARKS_RE, normalizePersian } from './persian';
 
 export interface PreparedSearchNeedle {
   needleNorm: string;
@@ -138,6 +138,22 @@ export function fastMatchPreNormalized(segNorm: string, prep: PreparedSearchNeed
 /** Fast Alef unification for already-normalized global_index strings. */
 export function fastUnifyAlef(text: string): string {
   return text.includes('آ') ? text.replace(/آ/g, 'ا') : text;
+}
+
+const STRAY_SEARCH_MARK_RE =
+  /[\u0300-\u036f\u0610-\u061a\u0640\u064b-\u065f\u0670\u06d6-\u06ed\u0897-\u089f\u08d3-\u08ff]/;
+
+/**
+ * Strip any stray diacritics, combining marks, tatweel, or honorific signs left in
+ * pre-normalized search shard strings. Returns the input unchanged on the common fast path.
+ */
+export function fastStripSearchMarks(text: string): string {
+  if (!text || !STRAY_SEARCH_MARK_RE.test(text)) return text;
+  return text
+    .replace(HONORIFIC_MARKS_RE, ' ')
+    .replace(DIACRITICS_RE, '')
+    .replace(/ +/g, ' ')
+    .trim();
 }
 
 /** Priority order for canonical/high-interest poets so top results surface immediately. */
