@@ -54,7 +54,6 @@ interface MarginaliaPanelProps {
   state: MarginaliaState;
   onClose: () => void;
   onRetryWord?: () => void;
-  onRequestAiWord?: () => void;
   onSearchWord?: (word: string) => void;
   onSelectWord?: (word: string) => void;
   onRequestAiCouplet?: () => void;
@@ -70,7 +69,6 @@ export function MarginaliaPanel({
   state,
   onClose,
   onRetryWord,
-  onRequestAiWord,
   onSearchWord,
   onSelectWord,
   onRequestAiCouplet,
@@ -148,27 +146,14 @@ export function MarginaliaPanel({
 
         {state.kind === 'word' ? (
           state.loading ? (
-            <p className="marginalia-muted">در حال جستجو در فرهنگ واژگان...</p>
+            <p className="marginalia-muted">در حال جستجو در لغت‌نامه...</p>
           ) : state.entry ? (
             <div className="marginalia-section">
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
                 <span className="meta-pill meta-pill-ruby">{state.entry.term}</span>
                 {state.entry.category && <span className="meta-pill">{state.entry.category}</span>}
-                <span className="meta-pill meta-pill-jade">
-                  {state.entry.source === 'local'
-                    ? 'فرهنگ محلی آفلاین'
-                    : state.entry.cached
-                      ? 'هوش مصنوعی (کش‌شده)'
-                      : 'تأییدشده با هوش مصنوعی'}
-                </span>
+                <span className="meta-pill meta-pill-jade">لغت‌نامهٔ آفلاین</span>
               </div>
-
-              {state.aiLoading && (
-                <div className="marginalia-inline-loading" role="status">
-                  <Loader2 size={13} className="spin-icon" aria-hidden="true" />
-                  <span>در حال دریافت معنی بافتی این واژه از هوش مصنوعی...</span>
-                </div>
-              )}
 
               <div>
                 <div className="marginalia-label">معنی لغوی</div>
@@ -181,93 +166,35 @@ export function MarginaliaPanel({
                   <p className="marginalia-text">{state.entry.literary_sense}</p>
                 </div>
               )}
-
-              {state.error && (
-                <div className="marginalia-error-box" role="alert">
-                  <div className="marginalia-error-head">
-                    <AlertCircle size={14} aria-hidden="true" />
-                    <span>خطا در دریافت معنی بافتی هوشمند</span>
-                  </div>
-                  <p className="marginalia-error-text">{state.error}</p>
-                  {onRequestAiWord && hasGas && (
-                    <div className="marginalia-error-actions">
-                      <button type="button" className="editorial-btn" onClick={onRequestAiWord}>
-                        <RotateCcw size={13} />
-                        <span>تلاش دوباره</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {state.entry.source === 'local' && !state.aiLoading && hasGas && onRequestAiWord && state.m1 && (
-                <button
-                  type="button"
-                  className="editorial-btn"
-                  style={{ justifyContent: 'center', width: '100%' }}
-                  onClick={onRequestAiWord}
-                >
-                  <Sparkles size={13} />
-                  <span>تحلیل بافتی در این بیت با هوش مصنوعی</span>
-                </button>
-              )}
             </div>
           ) : (
             <div className="marginalia-section">
               <p className="marginalia-text">
                 {state.localGlossaryUnavailable
-                  ? `بارگذاری فرهنگ واژگان پایهٔ آفلاین ممکن نشد و واژهٔ «${state.word}» در دسترس نیست.`
-                  : `واژهٔ «${state.word}» در فرهنگ واژگان پایهٔ آفلاین یافت نشد.`}
+                  ? `بارگذاری لغت‌نامهٔ آفلاین ممکن نشد و واژهٔ «${state.word}» در دسترس نیست.`
+                  : `واژهٔ «${state.word}» در لغت‌نامهٔ آفلاین یافت نشد.`}
               </p>
 
-              {state.aiLoading ? (
-                <div className="marginalia-inline-loading" role="status">
-                  <Loader2 size={13} className="spin-icon" aria-hidden="true" />
-                  <span>در حال جستجو و استعلام معنی واژه از هوش مصنوعی...</span>
-                </div>
-              ) : state.error ? (
-                <div className="marginalia-error-box" role="alert">
-                  <div className="marginalia-error-head">
-                    <AlertCircle size={14} aria-hidden="true" />
-                    <span>خطا در دریافت معنی هوشمند</span>
-                  </div>
-                  <p className="marginalia-error-text">{state.error}</p>
-                  {onRetryWord && (
-                    <div className="marginalia-error-actions">
-                      <button
-                        type="button"
-                        className="editorial-btn"
-                        onClick={onRetryWord}
-                      >
-                        <RotateCcw size={13} />
-                        <span>تلاش دوباره</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ) : !hasGas ? (
-                <div className="marginalia-hint-box">
-                  <p className="marginalia-muted">
-                    در حال حاضر سرور تحلیل هوشمند برای این نسخه پیکربندی نشده است؛ واژگان فرهنگ
-                    پایه به‌صورت آفلاین در دسترس‌اند.
-                  </p>
-                </div>
-              ) : (
-                <div className="marginalia-hint-box">
-                  <p className="marginalia-muted">
-                    در حال حاضر پاسخی برای این واژه از سرور دریافت نشد.
-                  </p>
-                  {onRetryWord && (
+              {state.localGlossaryUnavailable ? (
+                onRetryWord && (
+                  <div className="marginalia-hint-box">
                     <button
                       type="button"
                       className="editorial-btn"
-                      style={{ marginTop: '0.55rem', width: '100%', justifyContent: 'center' }}
+                      style={{ width: '100%', justifyContent: 'center' }}
                       onClick={onRetryWord}
                     >
                       <RotateCcw size={13} />
-                      <span>جستجوی دوباره</span>
+                      <span>تلاش دوباره</span>
                     </button>
-                  )}
+                  </div>
+                )
+              ) : (
+                <div className="marginalia-hint-box">
+                  <p className="marginalia-muted">
+                    معنی واژه‌ها فقط از لغت‌نامهٔ آفلاین خوانده می‌شود تا پاسخ‌ها فوری باشند. برای
+                    فهم معنی این واژه در بافت بیت می‌توانید از «عروض و شرح» همان بیت استفاده کنید.
+                  </p>
                 </div>
               )}
             </div>

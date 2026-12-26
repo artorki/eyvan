@@ -81,9 +81,16 @@
     background-color var(--transition-tactile);
 }
 
-.foryou-icon-btn:hover:not(:disabled) {
+.foryou-icon-btn[data-pressed='true']:not(:disabled) {
   border-color: var(--accent-jade);
   color: var(--ink-primary);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .foryou-icon-btn:hover:not(:disabled) {
+    border-color: var(--accent-jade);
+    color: var(--ink-primary);
+  }
 }
 
 .foryou-icon-btn:disabled {
@@ -215,16 +222,30 @@
   opacity: 0.85;
 }
 
-.foryou-pref-main:hover {
+.foryou-pref-main[data-pressed='true'] {
   color: var(--ink-primary);
 }
 
-.foryou-pref-pill[data-state='pinned'] .foryou-pref-main:hover {
+.foryou-pref-pill[data-state='pinned'] .foryou-pref-main[data-pressed='true'] {
   color: var(--accent-jade);
 }
 
-.foryou-pref-pill[data-state='excluded'] .foryou-pref-main:hover {
+.foryou-pref-pill[data-state='excluded'] .foryou-pref-main[data-pressed='true'] {
   color: var(--accent-ruby);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .foryou-pref-main:hover {
+    color: var(--ink-primary);
+  }
+
+  .foryou-pref-pill[data-state='pinned'] .foryou-pref-main:hover {
+    color: var(--accent-jade);
+  }
+
+  .foryou-pref-pill[data-state='excluded'] .foryou-pref-main:hover {
+    color: var(--accent-ruby);
+  }
 }
 
 .foryou-pref-dot {
@@ -246,9 +267,16 @@
   transition: background-color var(--transition-tactile), color var(--transition-tactile);
 }
 
-.foryou-pref-exclude:hover {
+.foryou-pref-exclude[data-pressed='true'] {
   background-color: var(--accent-ruby-soft);
   color: var(--accent-ruby);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .foryou-pref-exclude:hover {
+    background-color: var(--accent-ruby-soft);
+    color: var(--accent-ruby);
+  }
 }
 
 .foryou-pref-pill[data-state='excluded'] .foryou-pref-exclude {

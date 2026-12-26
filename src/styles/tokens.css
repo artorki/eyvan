@@ -117,6 +117,7 @@ html {
   scroll-behavior: smooth;
   background-color: var(--bg-paper);
   color: var(--ink-primary);
+  -webkit-tap-highlight-color: transparent;
 }
 
 body {

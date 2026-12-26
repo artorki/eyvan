@@ -43,8 +43,14 @@
   flex-wrap: wrap;
 }
 
-.breadcrumb-link:hover {
+.breadcrumb-link[data-pressed='true'] {
   color: var(--accent-jade);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .breadcrumb-link:hover {
+    color: var(--accent-jade);
+  }
 }
 
 .breadcrumb-current {
@@ -137,8 +143,14 @@
   padding-bottom: 1px;
 }
 
-.meta-action-link:hover {
+.meta-action-link[data-pressed='true'] {
   color: var(--ink-primary);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .meta-action-link:hover {
+    color: var(--ink-primary);
+  }
 }
 
 .meta-action-link[data-active='true'] {
@@ -222,10 +234,17 @@
   user-select: none;
 }
 
-.couplet-row:hover,
-.couplet-row[data-selected='true'] {
+.couplet-row[data-selected='true'],
+.couplet-row[data-pressed='true'] {
   background-color: var(--bg-elevated);
   border-inline-start-color: var(--accent-ruby);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .couplet-row:hover {
+    background-color: var(--bg-elevated);
+    border-inline-start-color: var(--accent-ruby);
+  }
 }
 
 .couplet-row[data-highlighted='true'] {
@@ -255,9 +274,16 @@
   user-select: none;
 }
 
-.couplet-row:hover .couplet-margin-num {
+.couplet-row[data-pressed='true'] .couplet-margin-num {
   color: var(--accent-ruby);
   opacity: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .couplet-row:hover .couplet-margin-num {
+    color: var(--accent-ruby);
+    opacity: 1;
+  }
 }
 
 /* Balanced centered hemistichs (single-line when fitting, clean wrap when scaled up) */
@@ -313,10 +339,17 @@
   transition: background-color var(--transition-tactile), border-color var(--transition-tactile);
 }
 
-.freeverse-couplet:hover,
-.freeverse-couplet[data-selected='true'] {
+.freeverse-couplet[data-selected='true'],
+.freeverse-couplet[data-pressed='true'] {
   background-color: var(--bg-elevated);
   border-inline-start-color: var(--accent-ruby);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .freeverse-couplet:hover {
+    background-color: var(--bg-elevated);
+    border-inline-start-color: var(--accent-ruby);
+  }
 }
 
 .freeverse-couplet[data-highlighted='true'] {
@@ -377,10 +410,18 @@
   flex-shrink: 0;
 }
 
-.nav-poem-btn:hover:not(:disabled) {
+.nav-poem-btn[data-pressed='true']:not(:disabled) {
   background-color: var(--bg-elevated);
   border-color: var(--accent-jade);
   color: var(--ink-primary);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nav-poem-btn:hover:not(:disabled) {
+    background-color: var(--bg-elevated);
+    border-color: var(--accent-jade);
+    color: var(--ink-primary);
+  }
 }
 
 .nav-poem-btn:disabled {
@@ -445,9 +486,15 @@
   transition: opacity var(--transition-tactile);
 }
 
-.zen-floating-bar:hover,
+.zen-floating-bar[data-pressed='true'],
 .zen-floating-bar:focus-within {
   opacity: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .zen-floating-bar:hover {
+    opacity: 1;
+  }
 }
 
 /* Typography Drawer Controls */
@@ -495,8 +542,14 @@
   transition: all var(--transition-tactile);
 }
 
-.segment-btn:hover {
+.segment-btn[data-pressed='true'] {
   background-color: var(--bg-elevated);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .segment-btn:hover {
+    background-color: var(--bg-elevated);
+  }
 }
 
 .segment-btn[data-active='true'] {
@@ -559,8 +612,14 @@
   transition: background-color var(--transition-tactile);
 }
 
-.toc-poem-item:hover {
+.toc-poem-item[data-pressed='true'] {
   background-color: var(--bg-elevated);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .toc-poem-item:hover {
+    background-color: var(--bg-elevated);
+  }
 }
 
 .toc-poem-item[data-active='true'] {
@@ -603,8 +662,14 @@
   transition: color var(--transition-tactile), border-color var(--transition-tactile);
 }
 
-.tappable-word:hover {
+.tappable-word[data-pressed='true'] {
   border-bottom-color: var(--accent-ruby-border);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tappable-word:hover {
+    border-bottom-color: var(--accent-ruby-border);
+  }
 }
 
 .tappable-word.word-active {
@@ -774,9 +839,16 @@
   transition: border-color var(--transition-tactile), background-color var(--transition-tactile);
 }
 
-.marginalia-word-chip:hover {
+.marginalia-word-chip[data-pressed='true'] {
   border-color: var(--accent-jade);
   background-color: var(--bg-recessed);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .marginalia-word-chip:hover {
+    border-color: var(--accent-jade);
+    background-color: var(--bg-recessed);
+  }
 }
 
 .marginalia-word-chip strong {
@@ -891,9 +963,16 @@
   transition: background-color var(--transition-tactile), border-color var(--transition-tactile);
 }
 
-.collection-row:hover {
+.collection-row[data-pressed='true'] {
   background-color: var(--bg-elevated);
   border-bottom-color: var(--accent-jade);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .collection-row:hover {
+    background-color: var(--bg-elevated);
+    border-bottom-color: var(--accent-jade);
+  }
 }
 
 .collection-row-title {
@@ -904,8 +983,14 @@
   color: var(--ink-primary);
 }
 
-.collection-row:hover .collection-row-title {
+.collection-row[data-pressed='true'] .collection-row-title {
   color: var(--accent-ruby);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .collection-row:hover .collection-row-title {
+    color: var(--accent-ruby);
+  }
 }
 
 .collection-row-sub {
@@ -1065,9 +1150,16 @@
   transition: all var(--transition-tactile);
 }
 
-.supp-tab-btn:hover {
+.supp-tab-btn[data-pressed='true'] {
   border-color: var(--accent-jade);
   color: var(--ink-primary);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .supp-tab-btn:hover {
+    border-color: var(--accent-jade);
+    color: var(--ink-primary);
+  }
 }
 
 .supp-tab-btn[data-active='true'] {
@@ -1129,13 +1221,24 @@
   transition: background-color var(--transition-tactile);
 }
 
-.song-link-item:hover {
+.song-link-item[data-pressed='true'] {
   background-color: var(--bg-recessed);
 }
 
-.song-link-item:hover .editorial-btn {
+.song-link-item[data-pressed='true'] .editorial-btn {
   border-color: var(--accent-jade);
   color: var(--accent-jade);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .song-link-item:hover {
+    background-color: var(--bg-recessed);
+  }
+
+  .song-link-item:hover .editorial-btn {
+    border-color: var(--accent-jade);
+    color: var(--accent-jade);
+  }
 }
 
 .similar-item-top {

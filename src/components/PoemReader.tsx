@@ -308,102 +308,48 @@ export function PoemReader({
     coupletIndex: number,
     m1: string,
     m2: string,
-    options?: { skipLocal?: boolean; forceRefresh?: boolean },
   ) => {
     const reqId = ++wordReqIdRef.current;
     analysisReqIdRef.current += 1;
     const context = m1 ? (m2 ? `${m1} / ${m2}` : m1) : '';
 
-    if (options?.skipLocal) {
-      setMarginalia((prev) =>
-        prev.kind === 'word' && prev.word === cleanedWord
-          ? { ...prev, aiLoading: true, error: undefined, errorKind: undefined }
-          : {
-              kind: 'word',
-              word: cleanedWord,
-              coupletIndex,
-              m1,
-              m2,
-              loading: true,
-              aiLoading: true,
-              entry: null,
-            },
-      );
-    } else {
+    setMarginalia({
+      kind: 'word',
+      word: cleanedWord,
+      coupletIndex,
+      m1,
+      m2,
+      loading: true,
+      entry: null,
+    });
+
+    try {
+      const res = await lookupWordMeaningDetailed(cleanedWord, context, false);
+      if (wordReqIdRef.current !== reqId) return;
+
       setMarginalia({
         kind: 'word',
         word: cleanedWord,
         coupletIndex,
         m1,
         m2,
-        loading: true,
-        entry: null,
-      });
-    }
-
-    try {
-      let res = await lookupWordMeaningDetailed(
-        cleanedWord,
-        context,
-        Boolean(options?.skipLocal),
-        options,
-      );
-      if (wordReqIdRef.current !== reqId) return;
-
-      if (!options?.skipLocal && !res.entry && res.gasConfigured) {
-        setMarginalia({
-          kind: 'word',
-          word: cleanedWord,
-          coupletIndex,
-          m1,
-          m2,
-          loading: false,
-          aiLoading: true,
-          entry: null,
-          localGlossaryUnavailable: res.localGlossaryUnavailable,
-        });
-
-        res = await lookupWordMeaningDetailed(cleanedWord, context, true, {
-          ...options,
-          skipLocal: true,
-        });
-        if (wordReqIdRef.current !== reqId) return;
-      }
-
-      setMarginalia((prev) => {
-        const keepLocalOnAiError =
-          options?.skipLocal && !res.entry && prev.kind === 'word' ? prev.entry : null;
-        return {
-          kind: 'word',
-          word: cleanedWord,
-          coupletIndex,
-          m1,
-          m2,
-          loading: false,
-          aiLoading: false,
-          entry: res.entry ?? keepLocalOnAiError,
-          localGlossaryUnavailable: res.localGlossaryUnavailable,
-          error: res.error,
-          errorKind: res.errorKind,
-        };
+        loading: false,
+        aiLoading: false,
+        entry: res.entry,
+        localGlossaryUnavailable: res.localGlossaryUnavailable,
       });
     } catch {
       if (wordReqIdRef.current !== reqId) return;
-      setMarginalia((prev) => {
-        const keepLocalOnAiError =
-          options?.skipLocal && prev.kind === 'word' ? prev.entry : null;
-        return {
-          kind: 'word',
-          word: cleanedWord,
-          coupletIndex,
-          m1,
-          m2,
-          loading: false,
-          aiLoading: false,
-          entry: keepLocalOnAiError,
-          error: 'در جستجوی معنی واژه خطایی رخ داد. لطفاً دوباره تلاش کنید.',
-          errorKind: 'network',
-        };
+      setMarginalia({
+        kind: 'word',
+        word: cleanedWord,
+        coupletIndex,
+        m1,
+        m2,
+        loading: false,
+        aiLoading: false,
+        entry: null,
+        localGlossaryUnavailable: true,
       });
     }
   };
@@ -1358,19 +1304,6 @@ export function PoemReader({
                       marginalia.coupletIndex,
                       marginalia.m1,
                       marginalia.m2,
-                      { forceRefresh: true },
-                    )
-                : undefined
-            }
-            onRequestAiWord={
-              marginalia.kind === 'word'
-                ? () =>
-                    runWordLookup(
-                      marginalia.word,
-                      marginalia.coupletIndex,
-                      marginalia.m1,
-                      marginalia.m2,
-                      { skipLocal: true, forceRefresh: true },
                     )
                 : undefined
             }

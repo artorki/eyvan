@@ -768,11 +768,11 @@ export async function checkGasConnection(): Promise<GasHealthResult> {
   };
 }
 
-/** Look up word meaning with detailed offline + GAS status for clear UI feedback. */
+/** Look up word meaning with offline dictionary status (AI fallback disabled by default). */
 export async function lookupWordMeaningDetailed(
   rawWord: string,
   coupletContext: string,
-  allowGasFallback: boolean = true,
+  allowGasFallback: boolean = false,
   options?: { skipLocal?: boolean; forceRefresh?: boolean },
 ): Promise<WordLookupResult> {
   const cleanedWord = cleanClickedPersianWord(rawWord);
@@ -868,11 +868,11 @@ export async function lookupWordMeaningDetailed(
   };
 }
 
-/** Look up word meaning: bundled offline glossary first, then optional GAS AI fallback. */
+/** Look up word meaning from the bundled offline dictionary (optional GAS AI fallback disabled by default). */
 export async function lookupWordMeaning(
   rawWord: string,
   coupletContext: string,
-  allowGasFallback: boolean = true,
+  allowGasFallback: boolean = false,
 ): Promise<GlossaryEntry | null> {
   const res = await lookupWordMeaningDetailed(rawWord, coupletContext, allowGasFallback);
   return res.entry;
@@ -932,7 +932,7 @@ export async function analyzeCouplet(params: {
           m1: params.m1,
           m2: params.m2,
         },
-        30000,
+        45000,
       );
 
       if (res.ok && res.data?.data?.meaning) {
@@ -1069,7 +1069,7 @@ export async function analyzePoemMeaning(params: {
           text: compactLines,
           totalCouplets: params.couplets.length,
         },
-        32000,
+        45000,
       );
 
       if (res.ok && res.data?.data?.overview) {
@@ -1182,7 +1182,7 @@ export async function interpretFalHafezWithGasDetailed(params: {
   }>({
     action: 'fal_interpretation',
     ...params,
-  }, 30000);
+  }, 45000);
 
   if (!res.ok) {
     return {

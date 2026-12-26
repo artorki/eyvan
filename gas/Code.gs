@@ -151,15 +151,24 @@ function parseNonNegativeInt(val, fallback) {
   return isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
 }
 
+function makeScriptCacheKey(sheetName, key) {
+  return ('sc_' + sheetName + '_' + String(key || '')).slice(0, 220);
+}
+
 function readSheetCache(sheetName, key) {
+  var scKey = makeScriptCacheKey(sheetName, key);
+  try {
+    var l1Cached = CacheService.getScriptCache().get(scKey);
+    if (l1Cached) {
+      return JSON.parse(l1Cached);
+    }
+  } catch (_e) {
+    // Fall through to Sheet storage
+  }
+
   var ss = getBoundSpreadsheetOrNull();
   if (!ss) {
-    try {
-      var rawCached = CacheService.getScriptCache().get('sc_' + sheetName + '_' + key.slice(0, 180));
-      return rawCached ? JSON.parse(rawCached) : null;
-    } catch (_e) {
-      return null;
-    }
+    return null;
   }
 
   var sheet = getOrCreateSheet(sheetName, ['cache_key', 'payload_json', 'updated_at']);
@@ -169,8 +178,17 @@ function readSheetCache(sheetName, key) {
   var values = sheet.getRange(2, 1, lastRow - 1, 2).getValues();
   for (var i = 0; i < values.length; i++) {
     if (String(values[i][0]) === key) {
+      var raw = String(values[i][1]);
       try {
-        return JSON.parse(String(values[i][1]));
+        var parsed = JSON.parse(raw);
+        if (raw.length < 90000) {
+          try {
+            CacheService.getScriptCache().put(scKey, raw, 21600);
+          } catch (_cErr) {
+            // Ignore transient ScriptCache write errors
+          }
+        }
+        return parsed;
       } catch (_e) {
         return null;
       }
@@ -180,17 +198,17 @@ function readSheetCache(sheetName, key) {
 }
 
 function writeSheetCache(sheetName, key, dataObj) {
+  var serialized = JSON.stringify(dataObj);
+  if (serialized.length < 90000) {
+    try {
+      CacheService.getScriptCache().put(makeScriptCacheKey(sheetName, key), serialized, 21600);
+    } catch (_e) {
+      // Ignore transient ScriptCache quota errors
+    }
+  }
+
   var ss = getBoundSpreadsheetOrNull();
   if (!ss) {
-    try {
-      CacheService.getScriptCache().put(
-        'sc_' + sheetName + '_' + key.slice(0, 180),
-        JSON.stringify(dataObj),
-        21600
-      );
-    } catch (_e) {
-      // Ignore transient ScriptCache quota errors when unbound
-    }
     return;
   }
 
@@ -198,7 +216,6 @@ function writeSheetCache(sheetName, key, dataObj) {
   lock.waitLock(10000);
   try {
     var sheet = getOrCreateSheet(sheetName, ['cache_key', 'payload_json', 'updated_at']);
-    var serialized = JSON.stringify(dataObj);
     var nowIso = new Date().toISOString();
     var lastRow = sheet.getLastRow();
     if (lastRow >= 2) {
@@ -305,6 +322,13 @@ function callGeminiWithFallback(contents, systemInstruction, responseMimeType, o
   if (typeof opts.maxOutputTokens === 'number') {
     generationConfig.maxOutputTokens = opts.maxOutputTokens;
   }
+  // gemini-4-hydrogen defaults to HIGH thinking and gemini-3.8-flash to MEDIUM,
+  // which can exceed Apps Script / client timeouts on interactive requests.
+  if (typeof opts.thinkingLevel === 'string' && opts.thinkingLevel.trim()) {
+    generationConfig.thinkingConfig = {
+      thinkingLevel: opts.thinkingLevel.trim().toUpperCase(),
+    };
+  }
 
   var body = {
     contents: normalizedContents,
@@ -323,6 +347,12 @@ function callGeminiWithFallback(contents, systemInstruction, responseMimeType, o
   }
 
   var serializedBody = JSON.stringify(body);
+  var bodyWithoutThinking = null;
+  if (generationConfig.thinkingConfig) {
+    var fallbackGenCfg = Object.assign({}, generationConfig);
+    delete fallbackGenCfg.thinkingConfig;
+    bodyWithoutThinking = JSON.stringify(Object.assign({}, body, { generationConfig: fallbackGenCfg }));
+  }
   var lastError = null;
 
   for (var i = 0; i < models.length; i++) {
@@ -355,6 +385,24 @@ function callGeminiWithFallback(contents, systemInstruction, responseMimeType, o
 
     var code = res.getResponseCode();
     var text = res.getContentText();
+    if (
+      code === 400 &&
+      bodyWithoutThinking &&
+      /thinking.?config|thinking.?level/i.test(String(text || ''))
+    ) {
+      try {
+        res = UrlFetchApp.fetch(endpoint, {
+          method: 'post',
+          contentType: 'application/json',
+          payload: bodyWithoutThinking,
+          muteHttpExceptions: true,
+        });
+        code = res.getResponseCode();
+        text = res.getContentText();
+      } catch (_retryErr) {
+        // Fall through to standard error handling
+      }
+    }
     if (code < 200 || code >= 300) {
       var safeErrText = sanitizeApiErrorText(text, apiKey);
       lastError = new Error('Gemini API error (' + code + ') on ' + model + ': ' + safeErrText.slice(0, 200));
@@ -419,8 +467,11 @@ function parseGeminiJsonPayload(rawText) {
   return parsed;
 }
 
-function callGeminiJsonWithMeta(promptText, systemInstruction) {
+function callGeminiJsonWithMeta(promptText, systemInstruction, options) {
   var models = getGeminiModelChain();
+  var reqOpts = options && typeof options === 'object'
+    ? Object.assign({ temperature: 0.2, thinkingLevel: 'LOW' }, options)
+    : { temperature: 0.2, thinkingLevel: 'LOW' };
   var lastError = null;
   for (var i = 0; i < models.length; i++) {
     var model = models[i];
@@ -429,7 +480,7 @@ function callGeminiJsonWithMeta(promptText, systemInstruction) {
         [{ role: 'user', parts: [{ text: promptText }] }],
         systemInstruction || null,
         'application/json',
-        { temperature: 0.2 },
+        reqOpts,
         [model]
       );
       return {
@@ -1314,6 +1365,7 @@ function handleAssistantChat(payload) {
 
   var result = callGeminiWithFallback(contents, systemInstruction, null, {
     temperature: 0.55,
+    thinkingLevel: 'MEDIUM',
   });
 
   return {

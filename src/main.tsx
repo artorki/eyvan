@@ -8,7 +8,10 @@ import './styles/reader.css';
 import './styles/studio.css';
 import './styles/foryou.css';
 import './styles/assistant.css';
+import { initTouchFeedback } from './utils/touchFeedback';
 import App from './App';
+
+initTouchFeedback();
 
 interface ErrorBoundaryProps {
   children: ReactNode;

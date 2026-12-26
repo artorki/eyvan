@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Search, X } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Search, X } from 'lucide-react';
 import type {
   CorpusManifest,
   DeepSearchHit,
@@ -132,11 +132,45 @@ export function SearchStudio({ manifest, onOpenPoem }: SearchStudioProps) {
   const [limit, setLimit] = useState(BUFFER_STEP);
   const [currentPage, setCurrentPage] = useState(1);
   const [hasSearched, setHasSearched] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const workerRef = useRef<Worker | null>(null);
   const reqIdRef = useRef(0);
   const resultsTopRef = useRef<HTMLDivElement>(null);
   const pendingAdvancePageRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyHit = async (hit: DeepSearchHit, rowKey: string) => {
+    const verseText =
+      hit.form === 'نثر' && hit.excerpt
+        ? hit.excerpt.lines.join('\n')
+        : hit.m2
+          ? `${hit.m1}\n${hit.m2}`
+          : hit.m1;
+    const poetTag = `#${hit.poetName.trim().replace(/\s+/g, '_')}`;
+    const formatted = `${verseText}\n\n${poetTag} (${hit.poemTitle})\n\nartorki.github.io/eyvan`;
+    try {
+      await navigator.clipboard.writeText(formatted);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      setCopiedKey(rowKey);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedKey(null);
+      }, 1800);
+    } catch {
+      // ignore
+    }
+  };
 
   const selectedPoet = useMemo(
     () => manifest.poets.find((p) => p.slug === poetSlug) ?? null,
@@ -491,33 +525,38 @@ export function SearchStudio({ manifest, onOpenPoem }: SearchStudioProps) {
         </div>
       ) : (
         <div>
-          {pageHits.map((hit, idx) => (
-            <article key={`${hit.poemId}-${hit.coupletIndex}-${pageStart + idx}`} className="search-hit-row">
+          {pageHits.map((hit, idx) => {
+            const rowKey = `${hit.poemId}-${hit.coupletIndex}-${pageStart + idx}`;
+            const isCopied = copiedKey === rowKey;
+            return (
+            <article key={rowKey} className="search-hit-row">
               <div className="search-hit-meta">
                 <div>
                   <strong style={{ color: 'var(--ink-primary)' }}>{hit.poetName}</strong> ·{' '}
                   {hit.bookTitle} · {hit.poemTitle} ({hit.form})
-                  {hit.meterName && (
-                    <span style={{ color: 'var(--accent-jade)', marginInlineStart: '0.6rem' }}>
-                      [{hit.meterName}]
-                    </span>
-                  )}
-                  {hit.radif && (
-                    <span style={{ color: 'var(--accent-ruby)', marginInlineStart: '0.6rem' }}>
-                      ردیف: {hit.radif}
-                    </span>
-                  )}
                 </div>
-                <button
-                  type="button"
-                  className="editorial-btn"
-                  onClick={() =>
-                    onOpenPoem(hit.poetSlug, hit.bookSlug, hit.poemId, hit.coupletIndex)
-                  }
-                >
-                  <span>گشودن در متن</span>
-                  <ArrowLeft size={13} />
-                </button>
+                <div className="search-hit-actions">
+                  <button
+                    type="button"
+                    className="editorial-btn"
+                    onClick={() => handleCopyHit(hit, rowKey)}
+                  >
+                    {isCopied ? <Check size={13} /> : <Copy size={13} />}
+                    <span>
+                      {isCopied ? 'کپی شد' : hit.form === 'نثر' ? 'کپی بند' : 'کپی بیت'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="editorial-btn"
+                    onClick={() =>
+                      onOpenPoem(hit.poetSlug, hit.bookSlug, hit.poemId, hit.coupletIndex)
+                    }
+                  >
+                    <span>گشودن در متن</span>
+                    <ArrowLeft size={13} />
+                  </button>
+                </div>
               </div>
 
               {hit.excerpt ? (
@@ -556,7 +595,8 @@ export function SearchStudio({ manifest, onOpenPoem }: SearchStudioProps) {
                 </div>
               )}
             </article>
-          ))}
+            );
+          })}
           {(readyPageCount > 1 || hasMore) && (
             <SearchPagination
               currentPage={safePage}

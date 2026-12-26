@@ -278,8 +278,14 @@
   font-size: var(--text-xs);
 }
 
-.assistant-inline-link:hover {
+.assistant-inline-link[data-pressed='true'] {
   color: var(--accent-ruby);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .assistant-inline-link:hover {
+    color: var(--accent-ruby);
+  }
 }
 
 /* Individual Message Cards */
@@ -491,10 +497,18 @@
     background-color var(--transition-tactile);
 }
 
-.assistant-poem-link:hover {
+.assistant-poem-link[data-pressed='true'] {
   color: var(--accent-ruby);
   border-color: var(--accent-ruby-border);
   background-color: var(--accent-ruby-soft);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .assistant-poem-link:hover {
+    color: var(--accent-ruby);
+    border-color: var(--accent-ruby-border);
+    background-color: var(--accent-ruby-soft);
+  }
 }
 
 .assistant-thinking {
@@ -567,10 +581,18 @@
     color var(--transition-tactile);
 }
 
-.assistant-starter-chip:hover {
+.assistant-starter-chip[data-pressed='true'] {
   border-color: var(--accent-jade);
   background-color: var(--accent-jade-soft);
   color: var(--ink-primary);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .assistant-starter-chip:hover {
+    border-color: var(--accent-jade);
+    background-color: var(--accent-jade-soft);
+    color: var(--ink-primary);
+  }
 }
 
 /* Composer Dock */
@@ -688,9 +710,16 @@
     background-color var(--transition-tactile);
 }
 
-.assistant-drawer-tab:hover {
+.assistant-drawer-tab[data-pressed='true'] {
   color: var(--ink-primary);
   background-color: var(--bg-elevated);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .assistant-drawer-tab:hover {
+    color: var(--ink-primary);
+    background-color: var(--bg-elevated);
+  }
 }
 
 .assistant-drawer-tab[data-active='true'] {
@@ -754,9 +783,16 @@
   transition: color var(--transition-tactile), background-color var(--transition-tactile);
 }
 
-.assistant-thread-delete:hover {
+.assistant-thread-delete[data-pressed='true'] {
   color: var(--accent-ruby);
   background-color: var(--accent-ruby-soft);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .assistant-thread-delete:hover {
+    color: var(--accent-ruby);
+    background-color: var(--accent-ruby-soft);
+  }
 }
 
 .assistant-profile-form {
@@ -800,9 +836,16 @@
   transition: all var(--transition-tactile);
 }
 
-.assistant-choice-btn:hover {
+.assistant-choice-btn[data-pressed='true'] {
   border-color: var(--accent-jade);
   color: var(--ink-primary);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .assistant-choice-btn:hover {
+    border-color: var(--accent-jade);
+    color: var(--ink-primary);
+  }
 }
 
 .assistant-choice-btn[data-active='true'] {
