@@ -51,3 +51,21 @@ When users submit a correction (`correction`), song (`song`), or manuscript (`ma
 - **Response:** `{ ok: true, reply, modelUsed }` (never exposes `GEMINI_API_KEY`).
 - **Rate limiting:** Uses `CacheService.getScriptCache()` to enforce up to **15 requests per 10 minutes** per `clientId`, returning a polite Persian rate-limit notice if exceeded.
 - **Model fallback:** Uses the same `gemini-4-hydrogen` → `gemini-3.8-flash` (with optional `GEMINI_MODEL` priority) fallback helper as all linguistic and moderation endpoints.
+
+## First-Visit Device Notification via Telegram (`notify_first_visit`)
+Sends a Telegram notification the first time a new device opens Eyvan, keeping the bot token completely secret on the Apps Script server and recording seen devices in a `Visited_Devices` sheet tab for deduplication.
+
+### Setup Steps
+1. **Create a Telegram bot:** Open [@BotFather](https://t.me/BotFather) in Telegram, send `/newbot`, follow the prompts, and copy the **Bot Token**.
+2. **Get your Chat ID:** Start a chat with your new bot (press **Start**), then find your numeric Chat ID (for example via [@userinfobot](https://t.me/userinfobot) or by opening `https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates`).
+3. **Add Script Properties:** In Apps Script → **Project Settings → Script Properties**, add:
+   - `TELEGRAM_BOT_TOKEN`: your BotFather token
+   - `TELEGRAM_CHAT_ID`: your numeric chat/group/channel ID
+   - *(Optional)* `TELEGRAM_NOTIFY_ENABLED`: set to `false` to temporarily pause notifications without removing credentials.
+4. **Update your Web App deployment:** Click **Deploy → Manage deployments → Edit (pencil icon) → Version: New version → Deploy**. (Reusing the existing deployment keeps the same `/exec` URL.)
+5. **Test it:** Select `testTelegramNotification` in the Apps Script function dropdown and click **Run**. You should immediately receive a confirmation message in Telegram.
+
+### Automatic Deduplication & Protection
+- Each browser/device stores an anonymous `deviceId` and notified flag in `localStorage`.
+- `Code.gs` also double-checks `CacheService` and the `Visited_Devices` tab in your bound Google Sheet so duplicate alerts are prevented even on concurrent requests.
+- Common crawlers/bots (`navigator.webdriver` and bot user-agents) are ignored on the client, and the backend applies a rate limit of **15 new-device alerts per minute** to prevent Telegram spam.

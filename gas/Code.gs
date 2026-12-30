@@ -9,6 +9,9 @@
  *     2) Cache_Analyses           (key: poem_id#couplet_index)
  *     3) Cache_Fal                (key: poem_id#shahed_index)
  *     4) Community_Contributions  (id, poem_id, kind, status[pending|approved|rejected], payload_json, moderation_reason, submitted_at)
+ *     5) Visited_Devices          (device_id, first_seen_at, device_summary, platform, screen, display_mode, entry_path, referrer, timezone, language, telegram_sent)
+ * - Optional Telegram first-visit notifications use TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID
+ *   stored ONLY in Script Properties (never exposed to the frontend).
  * - CORS-safe protocol: frontend sends POST with Content-Type: text/plain;charset=utf-8
  *   to avoid browser preflight OPTIONS issues on Google Apps Script Web Apps.
  */
@@ -37,11 +40,14 @@ function getGeminiModelChain() {
 function doGet() {
   var props = PropertiesService.getScriptProperties();
   var hasKey = Boolean(props.getProperty('GEMINI_API_KEY'));
+  var telegramCfg = getTelegramConfig();
   var modelChain = getGeminiModelChain();
   return jsonResponse({
     ok: true,
     service: 'persian-poetry-gas-proxy',
     geminiConfigured: hasKey,
+    telegramConfigured: telegramCfg.configured,
+    telegramEnabled: telegramCfg.enabled,
     model: modelChain[0],
     models: modelChain,
   });
@@ -79,6 +85,9 @@ function doPost(e) {
     }
     if (action === 'proofread_orthography') {
       return jsonResponse(handleProofreadOrthography(payload));
+    }
+    if (action === 'notify_first_visit') {
+      return jsonResponse(handleNotifyFirstVisit(payload));
     }
 
     return jsonResponse({ ok: false, error: 'Unknown action: ' + action });
@@ -1618,4 +1627,351 @@ function handleProofreadOrthography(payload) {
       guardRejected: false,
     };
   }
+}
+
+// ---------------------------------------------------------------------------
+// First-Visit Device Notification (Telegram Bot + Visited_Devices Dedupe)
+// ---------------------------------------------------------------------------
+
+var VISITED_DEVICES_SHEET = 'Visited_Devices';
+var VISITED_DEVICES_HEADERS = [
+  'device_id',
+  'first_seen_at',
+  'device_summary',
+  'platform',
+  'screen',
+  'display_mode',
+  'entry_path',
+  'referrer',
+  'timezone',
+  'language',
+  'telegram_sent',
+];
+var TELEGRAM_NOTIFY_RATE_LIMIT_MAX = 15;
+var TELEGRAM_NOTIFY_RATE_LIMIT_WINDOW_SEC = 60;
+var VISITED_DEVICE_CACHE_TTL_SEC = 21600;
+
+function getTelegramConfig() {
+  var props = PropertiesService.getScriptProperties();
+  var token = String(props.getProperty('TELEGRAM_BOT_TOKEN') || '').trim();
+  var chatId = String(props.getProperty('TELEGRAM_CHAT_ID') || '').trim();
+  var enabledRaw = String(props.getProperty('TELEGRAM_NOTIFY_ENABLED') || '').trim().toLowerCase();
+  var explicitlyDisabled =
+    enabledRaw === 'false' || enabledRaw === '0' || enabledRaw === 'no' || enabledRaw === 'off';
+  var configured = Boolean(token && chatId);
+  return {
+    token: token,
+    chatId: chatId,
+    configured: configured,
+    enabled: configured && !explicitlyDisabled,
+  };
+}
+
+function escapeTelegramHtml(val) {
+  return String(val || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function sanitizeTelegramErrorText(text, token) {
+  var msg = String(text || '');
+  if (token) {
+    msg = msg.split(token).join('[REDACTED]');
+    var encoded = encodeURIComponent(token);
+    if (encoded) {
+      msg = msg.split(encoded).join('[REDACTED]');
+    }
+  }
+  return msg.replace(/\/bot[^/\s"']+/gi, '/bot[REDACTED]');
+}
+
+function sanitizeDeviceId(raw) {
+  var cleaned = String(raw || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 100);
+  return cleaned.length >= 8 ? cleaned : '';
+}
+
+function toPersianDigitsGas(val) {
+  var map = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
+  return String(val).replace(/\d/g, function (d) {
+    return map[Number(d)];
+  });
+}
+
+function formatIranTimestamp(dateObj) {
+  var d = dateObj || new Date();
+  try {
+    return new Intl.DateTimeFormat('fa-IR', {
+      timeZone: 'Asia/Tehran',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).format(d);
+  } catch (_e) {
+    try {
+      return Utilities.formatDate(d, 'Asia/Tehran', 'yyyy-MM-dd HH:mm:ss');
+    } catch (_e2) {
+      return d.toISOString();
+    }
+  }
+}
+
+function checkTelegramNotifyRateLimit() {
+  var cacheKey = 'tg_new_device_rl';
+  var cache = CacheService.getScriptCache();
+  var now = Date.now();
+  var raw = cache.get(cacheKey);
+  var state = null;
+  if (raw) {
+    try {
+      state = JSON.parse(raw);
+    } catch (_e) {
+      state = null;
+    }
+  }
+
+  if (!state || typeof state.count !== 'number' || typeof state.resetAt !== 'number' || now >= state.resetAt) {
+    cache.put(
+      cacheKey,
+      JSON.stringify({ count: 1, resetAt: now + TELEGRAM_NOTIFY_RATE_LIMIT_WINDOW_SEC * 1000 }),
+      TELEGRAM_NOTIFY_RATE_LIMIT_WINDOW_SEC
+    );
+    return { allowed: true };
+  }
+
+  if (state.count >= TELEGRAM_NOTIFY_RATE_LIMIT_MAX) {
+    var retryAfterSec = Math.max(1, Math.ceil((state.resetAt - now) / 1000));
+    return { allowed: false, retryAfterSec: retryAfterSec };
+  }
+
+  state.count += 1;
+  var ttlSec = Math.max(1, Math.ceil((state.resetAt - now) / 1000));
+  cache.put(cacheKey, JSON.stringify(state), ttlSec);
+  return { allowed: true };
+}
+
+function sendTelegramMessage(token, chatId, htmlText) {
+  var endpoint = 'https://api.telegram.org/bot' + encodeURIComponent(token) + '/sendMessage';
+  var res = UrlFetchApp.fetch(endpoint, {
+    method: 'post',
+    contentType: 'application/json',
+    payload: JSON.stringify({
+      chat_id: chatId,
+      text: htmlText,
+      parse_mode: 'HTML',
+      disable_web_page_preview: true,
+    }),
+    muteHttpExceptions: true,
+  });
+
+  var code = res.getResponseCode();
+  var bodyText = res.getContentText();
+  if (code < 200 || code >= 300) {
+    throw new Error(
+      'Telegram API error (' + code + '): ' + sanitizeTelegramErrorText(bodyText, token).slice(0, 220)
+    );
+  }
+
+  try {
+    var parsed = JSON.parse(bodyText);
+    if (!parsed || parsed.ok !== true) {
+      throw new Error(
+        'Telegram API rejected request: ' +
+          sanitizeTelegramErrorText(parsed && parsed.description ? parsed.description : bodyText, token).slice(0, 220)
+      );
+    }
+  } catch (err) {
+    if (err && /Telegram API rejected/i.test(String(err.message || ''))) {
+      throw err;
+    }
+    throw new Error('Invalid JSON response from Telegram API.');
+  }
+}
+
+function buildFirstVisitTelegramHtml(info) {
+  var lines = [
+    '🟢 <b>ورود دستگاه جدید به ایوان</b>',
+    '',
+  ];
+  if (info.deviceNumber > 0) {
+    lines.push('🔢 دستگاه شماره: <b>#' + toPersianDigitsGas(info.deviceNumber) + '</b>');
+  }
+  lines.push('📱 دستگاه و مرورگر: ' + escapeTelegramHtml(info.deviceSummary || 'نامشخص'));
+  if (info.platform) {
+    lines.push('💻 پلتفرم: ' + escapeTelegramHtml(info.platform));
+  }
+  if (info.screen) {
+    lines.push('🖥 صفحه‌نمایش: ' + escapeTelegramHtml(info.screen));
+  }
+  lines.push('📲 حالت اجرا: ' + (info.displayMode === 'pwa' ? 'اپلیکیشن (PWA)' : 'مرورگر وب'));
+  if (info.language || info.timezone) {
+    var localeParts = [];
+    if (info.language) localeParts.push(escapeTelegramHtml(info.language));
+    if (info.timezone) localeParts.push(escapeTelegramHtml(info.timezone));
+    lines.push('🌐 زبان / منطقه زمانی: ' + localeParts.join(' · '));
+  }
+  lines.push('📍 صفحهٔ ورود: <code>' + escapeTelegramHtml(info.entryPath || '#/') + '</code>');
+  if (info.referrer) {
+    lines.push('🔗 ارجاع‌دهنده: ' + escapeTelegramHtml(info.referrer));
+  }
+  lines.push('🕒 زمان (تهران): ' + escapeTelegramHtml(info.iranTime));
+  lines.push('🆔 شناسه: <code>' + escapeTelegramHtml(info.deviceId.slice(0, 24)) + '</code>');
+  return lines.join('\n');
+}
+
+function handleNotifyFirstVisit(payload) {
+  var deviceId = sanitizeDeviceId(payload && payload.deviceId);
+  if (!deviceId) {
+    return { ok: false, error: 'Missing or invalid deviceId' };
+  }
+
+  var cache = CacheService.getScriptCache();
+  var cacheKey = 'vd_' + deviceId;
+  if (cache.get(cacheKey)) {
+    return { ok: true, sent: false, duplicate: true };
+  }
+
+  var cfg = getTelegramConfig();
+  if (!cfg.enabled) {
+    return {
+      ok: true,
+      sent: false,
+      configured: cfg.configured,
+      enabled: false,
+    };
+  }
+
+  var deviceSummary = sanitizeShortText(payload.deviceSummary, 140) || 'نامشخص';
+  var platform = sanitizeShortText(payload.platform, 80);
+  var screen = sanitizeShortText(payload.screen, 40);
+  var displayMode = String(payload.displayMode || '').trim() === 'pwa' ? 'pwa' : 'browser';
+  var entryPath = sanitizeShortText(payload.entryPath, 160) || '#/';
+  var referrer = sanitizeShortText(payload.referrer, 160);
+  var timezone = sanitizeShortText(payload.timezone, 80);
+  var language = sanitizeShortText(payload.language, 40);
+
+  var ss = getBoundSpreadsheetOrNull();
+  var sheet = ss ? getOrCreateSheet(VISITED_DEVICES_SHEET, VISITED_DEVICES_HEADERS) : null;
+
+  var lock = LockService.getScriptLock();
+  var hasLock = false;
+  try {
+    hasLock = lock.tryLock(10000);
+    if (!hasLock) {
+      return { ok: false, error: 'Busy, please retry shortly.' };
+    }
+
+    if (cache.get(cacheKey)) {
+      return { ok: true, sent: false, duplicate: true };
+    }
+
+    var deviceNumber = 0;
+
+    if (sheet) {
+      var lastRow = sheet.getLastRow();
+      if (lastRow >= 2) {
+        var existingIds = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+        for (var i = 0; i < existingIds.length; i++) {
+          if (String(existingIds[i][0]) === deviceId) {
+            try {
+              cache.put(cacheKey, '1', VISITED_DEVICE_CACHE_TTL_SEC);
+            } catch (_cErr) {
+              // ignore cache write error
+            }
+            return { ok: true, sent: false, duplicate: true };
+          }
+        }
+      }
+      deviceNumber = Math.max(1, lastRow);
+    }
+
+    var rateCheck = checkTelegramNotifyRateLimit();
+    if (!rateCheck.allowed) {
+      return {
+        ok: false,
+        rateLimited: true,
+        retryAfterSec: rateCheck.retryAfterSec,
+        error: 'Telegram notification rate limit exceeded.',
+      };
+    }
+
+    var now = new Date();
+    var nowIso = now.toISOString();
+    var iranTime = formatIranTimestamp(now);
+    var htmlMessage = buildFirstVisitTelegramHtml({
+      deviceId: deviceId,
+      deviceNumber: deviceNumber,
+      deviceSummary: deviceSummary,
+      platform: platform,
+      screen: screen,
+      displayMode: displayMode,
+      entryPath: entryPath,
+      referrer: referrer,
+      timezone: timezone,
+      language: language,
+      iranTime: iranTime,
+    });
+
+    sendTelegramMessage(cfg.token, cfg.chatId, htmlMessage);
+
+    if (sheet) {
+      sheet.appendRow([
+        deviceId,
+        nowIso,
+        deviceSummary,
+        platform,
+        screen,
+        displayMode,
+        entryPath,
+        referrer,
+        timezone,
+        language,
+        true,
+      ]);
+    }
+
+    try {
+      cache.put(cacheKey, '1', VISITED_DEVICE_CACHE_TTL_SEC);
+    } catch (_cErr2) {
+      // ignore cache write error
+    }
+
+    return {
+      ok: true,
+      sent: true,
+      duplicate: false,
+      deviceNumber: deviceNumber || undefined,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: sanitizeTelegramErrorText(err && err.message ? err.message : 'Telegram send failed', cfg.token),
+    };
+  } finally {
+    if (hasLock) {
+      lock.releaseLock();
+    }
+  }
+}
+
+/** Run this manually from the Apps Script editor to test your Telegram bot setup. */
+function testTelegramNotification() {
+  var cfg = getTelegramConfig();
+  if (!cfg.configured) {
+    throw new Error('لطفاً ابتدا TELEGRAM_BOT_TOKEN و TELEGRAM_CHAT_ID را در Script Properties تنظیم کنید.');
+  }
+  var html = [
+    '✅ <b>آزمایش اتصال تلگرام ایوان موفق بود!</b>',
+    '',
+    '🕒 زمان (تهران): ' + escapeTelegramHtml(formatIranTimestamp(new Date())),
+    'از این پس اولین ورود هر دستگاه به سایت در این چت اطلاع‌رسانی می‌شود.',
+  ].join('\n');
+  sendTelegramMessage(cfg.token, cfg.chatId, html);
 }

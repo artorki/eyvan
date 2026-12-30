@@ -22,6 +22,7 @@ import { useHashRouter } from './hooks/useHashRouter';
 import { useReaderSettings } from './hooks/useReaderSettings';
 import type { AssistantPoemContext } from './services/assistantService';
 import { loadManifest } from './services/corpusService';
+import { notifyFirstVisitOnce } from './services/visitNotificationService';
 import type { CorpusManifest, SearchResultItem, ShareCardSubject } from './types/corpus';
 import type { ForYouCardItem } from './utils/forYouEngine';
 
@@ -83,6 +84,13 @@ export function App() {
   useEffect(() => {
     fetchManifest();
   }, [fetchManifest]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void notifyFirstVisitOnce();
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
