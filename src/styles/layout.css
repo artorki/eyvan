@@ -77,7 +77,7 @@
   transition: fill var(--transition-tactile);
 }
 
-.brand-logo--header .brand-logo-arch {
+.brand-anchor[data-home='true'] .brand-logo--header .brand-logo-arch {
   fill: var(--bg-elevated);
 }
 

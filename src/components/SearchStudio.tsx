@@ -11,7 +11,9 @@ import { SearchPagination } from './SearchPagination';
 
 interface SearchStudioProps {
   manifest: CorpusManifest;
+  hidden?: boolean;
   onOpenPoem: (poetSlug: string, bookSlug: string, poemId: string, coupletIndex?: number) => void;
+  onSearchReset?: () => void;
 }
 
 const TARGET_OPTIONS: Array<{ id: DeepSearchTarget; label: string }> = [
@@ -109,7 +111,7 @@ function renderHighlighted(text: string, rawQuery: string): React.ReactNode {
 const PAGE_SIZE = 15;
 const BUFFER_STEP = PAGE_SIZE * 5;
 
-export function SearchStudio({ manifest, onOpenPoem }: SearchStudioProps) {
+export function SearchStudio({ manifest, hidden = false, onOpenPoem, onSearchReset }: SearchStudioProps) {
   const [query, setQuery] = useState('');
   const [submittedQuery, setSubmittedQuery] = useState('');
   const [target, setTarget] = useState<DeepSearchTarget>('couplet');
@@ -233,6 +235,7 @@ export function SearchStudio({ manifest, onOpenPoem }: SearchStudioProps) {
     if (!hasCriteria || !workerRef.current) return;
 
     const nextId = ++reqIdRef.current;
+    onSearchReset?.();
     setHasSearched(true);
     setSearching(true);
     setLoadingMore(false);
@@ -312,6 +315,7 @@ export function SearchStudio({ manifest, onOpenPoem }: SearchStudioProps) {
   const resetFilters = () => {
     const cancelId = ++reqIdRef.current;
     workerRef.current?.postMessage({ type: 'cancel', requestId: cancelId });
+    onSearchReset?.();
     setQuery('');
     setSubmittedQuery('');
     setPoetSlug('');
@@ -336,7 +340,7 @@ export function SearchStudio({ manifest, onOpenPoem }: SearchStudioProps) {
   };
 
   return (
-    <main className="studio-page">
+    <main className="studio-page" hidden={hidden}>
       <header className="studio-header">
         <div>
           <div className="masthead-kicker">موتور جستجوی چندوجهی · پردازش پس‌زمینه (Web Worker)</div>

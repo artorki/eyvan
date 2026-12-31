@@ -304,7 +304,21 @@
 
 .hemistich-single {
   grid-column: 1 / -1;
+  justify-self: center;
   text-align: center;
+}
+
+/* Desktop: align both hemistichs toward the center gutter (m1 left-aligned, m2 right-aligned in RTL) */
+@media (min-width: 821px) {
+  .couplet-row > .hemistich:not(.hemistich-single):first-of-type {
+    justify-self: end;
+    text-align: end;
+  }
+
+  .couplet-row > .hemistich:not(.hemistich-single):last-of-type {
+    justify-self: start;
+    text-align: start;
+  }
 }
 
 .hemistich-prose {

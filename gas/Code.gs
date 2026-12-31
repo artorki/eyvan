@@ -1388,12 +1388,36 @@ function handleAssistantChat(payload) {
 // Orthographic & Punctuation Proofreading (Zero Word-Change Guard)
 // ---------------------------------------------------------------------------
 
+var EZAFE_HEH_BLOCKED_GAS = {
+  'که': 1, 'چه': 1, 'نه': 1, 'سه': 1, 'مه': 1, 'ده': 1, 'ره': 1, 'شه': 1, 'به': 1, 'ته': 1, 'زه': 1, 'گه': 1,
+  'کوه': 1, 'گروه': 1, 'شکوه': 1, 'انبوه': 1, 'اندوه': 1, 'ستوه': 1, 'فربه': 1, 'مکروه': 1,
+  'فقیه': 1, 'سفیه': 1, 'وجه': 1, 'شبه': 1, 'بده': 1, 'پژوه': 1,
+};
+
+function normalizeSilentHehEzafeGas(text) {
+  var diacRe = /[\u064b-\u065f\u0670\u06d6-\u06ed]/g;
+  return String(text || '').replace(
+    /([\u0621-\u06cc\u067e\u0686\u0698\u06af\u06a9\u064b-\u065f\u0670]{2,}ه)(?:[\s\u200c]+ی|[\s\u200c]*\u0654)(?=$|[\s.,،؛:؟!«»"')\]}])/g,
+    function (full, base) {
+      var bare = base.replace(diacRe, '');
+      if (bare.length < 3 || EZAFE_HEH_BLOCKED_GAS[bare] || /اه$/.test(bare)) {
+        return full;
+      }
+      return base + '\u0654';
+    }
+  );
+}
+
 function buildWordPreservationSkeletonGas(text) {
-  return String(text || '')
+  var unified = String(text || '')
     .replace(/\u064a/g, 'ی')
     .replace(/\u0643/g, 'ک')
     .replace(/\u0649(?!\u0670)/g, 'ی')
-    .replace(/\u06c0/g, 'ه\u0654')
+    .replace(/\u06c0/g, 'ه\u0654');
+  // Treat standalone silent-heh ezafe forms ("درباره ی", "درباره‌ی", "دربارهٔ", "دربارهۀ")
+  // as orthographically equivalent before stripping whitespace, preserving joined words like "ماهی".
+  var ezafeNormalized = normalizeSilentHehEzafeGas(unified);
+  return ezafeNormalized
     .replace(/[\s\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '')
     .replace(/[.,;،؛:?؟!«»"'()[\]{}\-—–…·•*\\/|]/g, '');
 }
@@ -1520,6 +1544,17 @@ function proofreadOrthographyDeterministicGas(input) {
         return base + '\u200c' + suffix;
       }
     );
+
+    s = s.replace(
+      /([\u0621-\u06cc\u067e\u0686\u0698\u06af\u06a9\u064b-\u065f\u0670]{2,}ه[\u064b-\u065f\u0670]*) (ام|ایم|اید|اند)(?=$|[\s.,،؛:؟!«»"')\]}])/g,
+      function (full, base, suffix) {
+        var bare = base.replace(diacRe, '');
+        if (bare.length < 3 || EZAFE_HEH_BLOCKED_GAS[bare]) return full;
+        return base + '\u200c' + suffix;
+      }
+    );
+
+    s = normalizeSilentHehEzafeGas(s);
 
     s = s
       .replace(/^\u200c+|\u200c+$/g, '')

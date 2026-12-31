@@ -402,6 +402,14 @@
   gap: 0.35rem;
 }
 
+.assistant-rich-list .assistant-rich-list {
+  margin-top: 0.35rem;
+}
+
+.assistant-rich-list .assistant-rich-quote {
+  margin-top: 0.35rem;
+}
+
 .assistant-rich-quote {
   margin: 0.15rem 0;
   padding: 0.55rem 0.9rem;

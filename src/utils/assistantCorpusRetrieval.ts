@@ -104,7 +104,31 @@ const STOPWORDS = new Set<string>([
   'ویرایش', 'متن', 'فارسی', 'کلاسیک', 'ادب', 'ادبیات', 'مضمون', 'هم‌مضمون', 'قرابت', 'معنایی',
   'ای', 'نه', 'رو', 'یه', 'سلام', 'ممنون', 'تشکر', 'سپاس', 'آیا', 'مثل', 'مانند',
   'یعنی', 'فقط', 'خیلی', 'بسیار', 'سوال', 'پرسش', 'جواب', 'پاسخ', 'مفهوم', 'موضوع',
+  'میتونی', 'می‌تونی', 'میتوانید', 'می‌توانید', 'میتوانم', 'می‌توانم', 'میتونه', 'می‌تونه',
+  'میشه', 'می‌شه', 'میخوای', 'می‌خوای', 'هستی', 'برام', 'برات', 'بهم', 'چیه', 'کدوم',
+  'درمورد', 'کارهایی', 'چیزهایی', 'چطوری', 'خوبی', 'خوبید',
 ]);
+
+const PURE_GREETING_RE =
+  /^(?:سلام|درود|وقت\s+بخیر|صبح\s+بخیر|عصر\s+بخیر|شب\s+بخیر|خسته\s+نباشید|ممنون|ممنونم|متشکرم|مرسی|سپاس|سپاسگزارم|خیلی\s+ممنون|دمت\s+گرم|خداحافظ)(?:\s+(?:عزیز|دوست|رفیق|خوبی|خوبید|حالت\s+چطوره|حالتون\s+چطوره|چطوری|چطورید|دستیار|همراه|ببخشید|هم))*$/;
+
+const CAPABILITY_META_RE =
+  /(?:چه|چ)\s*(?:کارهایی|کاری|کارایی|کمکی|چیزهایی|قابلیت\s*هایی|امکاناتی|توانمندی\s*هایی)|(?:قابلیت|امکانات|توانمندی)\s*(?:هات|هایت|ها|ت)?\s*(?:چیه|چیست|کدام|کدوما)|(?:تو\s+)?(?:کی\s+هستی|چی\s+هستی|کیستی|چیستی)|خودت\s+(?:رو|را)\s+معرفی|چطور\s+کار\s+می\s*کنی|چگونه\s+کار\s+می\s*کنی/;
+
+function isPureMetaOrGreetingQuery(queryNorm: string): boolean {
+  const spaced = queryNorm.replace(/\u200c/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!spaced) return true;
+  const wordCount = spaced.split(' ').length;
+  if (wordCount > 12) return false;
+  if (PURE_GREETING_RE.test(spaced)) return true;
+  if (
+    CAPABILITY_META_RE.test(spaced) &&
+    !/(?:درباره|در\s+مورد|راجه?\s*به|راجع\s+به|هم\s*مضمون|تقطیع|وزن|آرایه|قافیه|ردیف|این\s+(?:بیت|شعر|مصرع|غزل|متن))/.test(spaced)
+  ) {
+    return true;
+  }
+  return false;
+}
 
 const POET_ALIASES: Record<string, string[]> = {
   hafez: ['حافظ', 'حافظ شیرازی', 'لسان الغیب', 'خواجه شیراز'],
@@ -564,6 +588,22 @@ export async function retrieveAssistantGroundedContext(
     }
   }
   const mentionedSlugs = new Set(mentionedPoets.map((p) => p.slug));
+
+  // Skip expensive themes/shard fetches for pure greetings or capability questions
+  // (when no poet, quoted verse, or active poem context is present).
+  if (
+    mentionedPoets.length === 0 &&
+    phrases.length === 0 &&
+    !options?.activePoemId &&
+    !options?.activeCoupletText &&
+    isPureMetaOrGreetingQuery(queryNorm)
+  ) {
+    const userLibraryContext = await userLibraryPromise;
+    return {
+      retrievedCorpusContext: [],
+      ...(userLibraryContext ? { userLibraryContext } : {}),
+    };
+  }
 
   const candidateMap = new Map<string, CandidateHit>();
   const addCandidate = (hit: CandidateHit) => {

@@ -249,6 +249,26 @@ function isMarkdownTableSeparator(line: string): boolean {
   return cells.length >= 2 && cells.every((c) => /^:?-{2,}:?$/.test(c));
 }
 
+function parseListMarkerNumber(marker: string): number {
+  const ascii = marker.replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+  const num = Number.parseInt(ascii, 10);
+  return Number.isFinite(num) && num >= 1 ? num : 1;
+}
+
+function getLineIndent(line: string): number {
+  const expanded = line.replace(/\t/g, '  ');
+  const match = expanded.match(/^(\s*)/);
+  return match ? match[1].length : 0;
+}
+
+const UL_ITEM_RE = /^[-*•]\s+(.*)$/;
+const OL_ITEM_RE = /^([\d۰-۹]+)[.)]\s+(.*)$/;
+
+interface ParsedListItem {
+  text: string;
+  children: React.ReactNode[];
+}
+
 function FormattedAssistantText({
   text,
   onOpenPoem,
@@ -260,9 +280,140 @@ function FormattedAssistantText({
 }) {
   const blocks = useMemo(() => {
     const lines = text.replace(/\r\n/g, '\n').split('\n');
-    const out: React.ReactNode[] = [];
     let i = 0;
     let blockKey = 0;
+
+    const isBlockStarter = (trimmed: string, lineIdx: number): boolean =>
+      /^(#{1,6}\s+|>\s?|[-*•]\s+|[\d۰-۹]+[.)]\s+|-{3,}$|\*{3,}$|```)/.test(trimmed) ||
+      (trimmed.includes('|') &&
+        lineIdx + 1 < lines.length &&
+        isMarkdownTableSeparator(lines[lineIdx + 1]));
+
+    const parseListBlock = (baseIndent: number, kind: 'ul' | 'ol'): React.ReactNode => {
+      const currentKey = blockKey++;
+      const items: ParsedListItem[] = [];
+      let startNumber = 1;
+      let isFirstItem = true;
+
+      while (i < lines.length) {
+        const line = lines[i];
+        const trimmed = line.trim();
+        if (!trimmed) {
+          // Peek ahead: keep the list open if the next non-blank line is a sibling item at the same indent
+          let nextIdx = i + 1;
+          while (nextIdx < lines.length && !lines[nextIdx].trim()) {
+            nextIdx += 1;
+          }
+          if (nextIdx >= lines.length) break;
+          const nextIndent = getLineIndent(lines[nextIdx]);
+          const nextTrimmed = lines[nextIdx].trim();
+          const nextMatchesKind =
+            kind === 'ul' ? UL_ITEM_RE.test(nextTrimmed) : OL_ITEM_RE.test(nextTrimmed);
+          if (nextMatchesKind && nextIndent === baseIndent) {
+            i = nextIdx;
+            continue;
+          }
+          break;
+        }
+
+        const indent = getLineIndent(line);
+        if (indent < baseIndent) break;
+
+        const match = kind === 'ul' ? trimmed.match(UL_ITEM_RE) : trimmed.match(OL_ITEM_RE);
+        if (!match || indent !== baseIndent) {
+          break;
+        }
+
+        if (kind === 'ol' && isFirstItem) {
+          startNumber = parseListMarkerNumber(match[1]);
+        }
+        isFirstItem = false;
+
+        const itemTextLines = [kind === 'ul' ? match[1] : match[2]];
+        const children: React.ReactNode[] = [];
+        i += 1;
+
+        while (i < lines.length) {
+          const subLine = lines[i];
+          const subTrimmed = subLine.trim();
+
+          if (!subTrimmed) {
+            // Peek ahead for indented continuation/sublist belonging to this item
+            let nextIdx = i + 1;
+            while (nextIdx < lines.length && !lines[nextIdx].trim()) {
+              nextIdx += 1;
+            }
+            if (nextIdx < lines.length && getLineIndent(lines[nextIdx]) > baseIndent) {
+              i = nextIdx;
+              continue;
+            }
+            break;
+          }
+
+          const subIndent = getLineIndent(subLine);
+          if (subIndent <= baseIndent) {
+            break;
+          }
+
+          if (UL_ITEM_RE.test(subTrimmed)) {
+            children.push(parseListBlock(subIndent, 'ul'));
+          } else if (OL_ITEM_RE.test(subTrimmed)) {
+            children.push(parseListBlock(subIndent, 'ol'));
+          } else if (subTrimmed.startsWith('>')) {
+            const qKey = blockKey++;
+            const quoteLines: string[] = [];
+            while (
+              i < lines.length &&
+              getLineIndent(lines[i]) > baseIndent &&
+              lines[i].trim().startsWith('>')
+            ) {
+              quoteLines.push(lines[i].trim().replace(/^>\s?/, ''));
+              i += 1;
+            }
+            children.push(
+              <blockquote key={`q-${qKey}`} className="assistant-rich-quote">
+                {renderInlineFormatting(quoteLines.join('\n'), `q-${qKey}`, onOpenPoem, poetNameMap)}
+              </blockquote>,
+            );
+          } else {
+            itemTextLines.push(subTrimmed);
+            i += 1;
+          }
+        }
+
+        items.push({
+          text: itemTextLines.join('\n'),
+          children,
+        });
+      }
+
+      const listBody = items.map((item, idx) => (
+        <li key={idx}>
+          {renderInlineFormatting(item.text, `${kind}-${currentKey}-${idx}`, onOpenPoem, poetNameMap)}
+          {item.children}
+        </li>
+      ));
+
+      if (kind === 'ul') {
+        return (
+          <ul key={`ul-${currentKey}`} className="assistant-rich-list">
+            {listBody}
+          </ul>
+        );
+      }
+
+      return (
+        <ol
+          key={`ol-${currentKey}`}
+          className="assistant-rich-list"
+          start={startNumber !== 1 ? startNumber : undefined}
+        >
+          {listBody}
+        </ol>
+      );
+    };
+
+    const out: React.ReactNode[] = [];
 
     while (i < lines.length) {
       const line = lines[i];
@@ -274,6 +425,7 @@ function FormattedAssistantText({
       }
 
       if (trimmed.startsWith('```')) {
+        const preKey = blockKey++;
         const codeLines: string[] = [];
         i += 1;
         while (i < lines.length && !lines[i].trim().startsWith('```')) {
@@ -284,7 +436,7 @@ function FormattedAssistantText({
           i += 1;
         }
         out.push(
-          <pre key={`pre-${blockKey++}`} className="assistant-rich-pre">
+          <pre key={`pre-${preKey}`} className="assistant-rich-pre">
             <code>{codeLines.join('\n')}</code>
           </pre>,
         );
@@ -299,22 +451,23 @@ function FormattedAssistantText({
 
       const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
       if (headingMatch) {
+        const hKey = blockKey++;
         const level = headingMatch[1].length;
         const content = renderInlineFormatting(
           headingMatch[2],
-          `h-${blockKey}`,
+          `h-${hKey}`,
           onOpenPoem,
           poetNameMap,
         );
         if (level <= 2) {
           out.push(
-            <h3 key={`h3-${blockKey++}`} className="assistant-rich-h3">
+            <h3 key={`h3-${hKey}`} className="assistant-rich-h3">
               {content}
             </h3>,
           );
         } else {
           out.push(
-            <h4 key={`h4-${blockKey++}`} className="assistant-rich-h4">
+            <h4 key={`h4-${hKey}`} className="assistant-rich-h4">
               {content}
             </h4>,
           );
@@ -371,72 +524,39 @@ function FormattedAssistantText({
       }
 
       if (trimmed.startsWith('>')) {
+        const qKey = blockKey++;
         const quoteLines: string[] = [];
         while (i < lines.length && lines[i].trim().startsWith('>')) {
           quoteLines.push(lines[i].trim().replace(/^>\s?/, ''));
           i += 1;
         }
         out.push(
-          <blockquote key={`q-${blockKey++}`} className="assistant-rich-quote">
-            {renderInlineFormatting(quoteLines.join('\n'), `q-${blockKey}`, onOpenPoem, poetNameMap)}
+          <blockquote key={`q-${qKey}`} className="assistant-rich-quote">
+            {renderInlineFormatting(quoteLines.join('\n'), `q-${qKey}`, onOpenPoem, poetNameMap)}
           </blockquote>,
         );
         continue;
       }
 
-      if (/^[-*•]\s+/.test(trimmed)) {
-        const items: string[] = [];
-        while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
-          items.push(lines[i].trim().replace(/^[-*•]\s+/, ''));
-          i += 1;
-        }
-        out.push(
-          <ul key={`ul-${blockKey++}`} className="assistant-rich-list">
-            {items.map((item, idx) => (
-              <li key={idx}>
-                {renderInlineFormatting(item, `ul-${blockKey}-${idx}`, onOpenPoem, poetNameMap)}
-              </li>
-            ))}
-          </ul>,
-        );
+      if (UL_ITEM_RE.test(trimmed)) {
+        out.push(parseListBlock(getLineIndent(line), 'ul'));
         continue;
       }
 
-      if (/^[\d۰-۹]+[.)]\s+/.test(trimmed)) {
-        const items: string[] = [];
-        while (i < lines.length && /^[\d۰-۹]+[.)]\s+/.test(lines[i].trim())) {
-          items.push(lines[i].trim().replace(/^[\d۰-۹]+[.)]\s+/, ''));
-          i += 1;
-        }
-        out.push(
-          <ol key={`ol-${blockKey++}`} className="assistant-rich-list">
-            {items.map((item, idx) => (
-              <li key={idx}>
-                {renderInlineFormatting(item, `ol-${blockKey}-${idx}`, onOpenPoem, poetNameMap)}
-              </li>
-            ))}
-          </ol>,
-        );
+      if (OL_ITEM_RE.test(trimmed)) {
+        out.push(parseListBlock(getLineIndent(line), 'ol'));
         continue;
       }
 
+      const pKey = blockKey++;
       const paraLines: string[] = [];
-      while (
-        i < lines.length &&
-        lines[i].trim() !== '' &&
-        !/^(#{1,6}\s+|>\s?|[-*•]\s+|[\d۰-۹]+[.)]\s+|-{3,}$|\*{3,}$|```)/.test(lines[i].trim()) &&
-        !(
-          lines[i].trim().includes('|') &&
-          i + 1 < lines.length &&
-          isMarkdownTableSeparator(lines[i + 1])
-        )
-      ) {
+      while (i < lines.length && lines[i].trim() !== '' && !isBlockStarter(lines[i].trim(), i)) {
         paraLines.push(lines[i]);
         i += 1;
       }
       out.push(
-        <p key={`p-${blockKey++}`} className="assistant-rich-p">
-          {renderInlineFormatting(paraLines.join('\n'), `p-${blockKey}`, onOpenPoem, poetNameMap)}
+        <p key={`p-${pKey}`} className="assistant-rich-p">
+          {renderInlineFormatting(paraLines.join('\n'), `p-${pKey}`, onOpenPoem, poetNameMap)}
         </p>,
       );
     }

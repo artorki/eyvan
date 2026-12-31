@@ -4,6 +4,7 @@
  * Fixes ONLY:
  * - Spacing & line-edge whitespace cleanup
  * - ZWNJ (نیم‌فاصله) placement for می‌، نمی‌، ‌ها، ‌ترین، ‌تر (safe comparatives), and هٔ-suffixes (ه‌ام، ه‌ای، ه‌ایم، ه‌اید، ه‌اند)
+ * - Ezafe hamza after silent heh (ه ی / ه‌ی / ه ٔ → هٔ) while preserving consonantal -ah/-oh words
  * - Arabic/Persian letter consistency (ي → ی, ك → ک)
  * - Punctuation spacing (، ؛ ؟ ! . : « » ( ))
  *
@@ -167,6 +168,25 @@ const HEH_EY_BLOCKED_PREV = new Set<string>([
   'که', 'چه', 'نه', 'سه', 'مه', 'ده', 'ره', 'شه', 'به', 'ته', 'زه', 'گه',
 ]);
 
+const EZAFE_HEH_BLOCKED_PREV = new Set<string>([
+  'که', 'چه', 'نه', 'سه', 'مه', 'ده', 'ره', 'شه', 'به', 'ته', 'زه', 'گه',
+  'کوه', 'گروه', 'شکوه', 'انبوه', 'اندوه', 'ستوه', 'فربه', 'مکروه',
+  'فقیه', 'سفیه', 'وجه', 'شبه', 'بده', 'پژوه',
+]);
+
+const EZAFE_HEH_RE =
+  /([\u0621-\u06cc\u067e\u0686\u0698\u06af\u06a9\u064b-\u065f\u0670]{2,}ه)(?:[\s\u200c]+ی|[\s\u200c]*\u0654)(?=$|[\s.,،؛:؟!«»"')\]}])/g;
+
+function normalizeSilentHehEzafe(text: string): string {
+  return text.replace(EZAFE_HEH_RE, (full, base: string) => {
+    const bareBase = stripDiacritics(base);
+    if (bareBase.length < 3 || EZAFE_HEH_BLOCKED_PREV.has(bareBase) || bareBase.endsWith('اه')) {
+      return full;
+    }
+    return `${base}\u0654`;
+  });
+}
+
 const VOCATIVE_EY_FOLLOWERS = new Set<string>([
   'دل', 'جان', 'یار', 'دوست', 'ساقی', 'صبا', 'گل', 'خدا', 'پادشاه', 'پادشه',
   'حافظ', 'سعدی', 'شاهد', 'نگار', 'صنم', 'بت', 'خواجه', 'زاهد', 'صوفی', 'شیخ',
@@ -314,6 +334,9 @@ function normalizeLineZwnj(line: string): string {
     },
   );
 
+  // 8) Silent-heh ezafe ("درباره ی" / "درباره‌ی" / "درباره ٔ") -> "دربارهٔ"
+  out = normalizeSilentHehEzafe(out);
+
   // Clean stray ZWNJ adjacent to punctuation or line edges
   out = out
     .replace(/^\u200c+|\u200c+$/g, '')
@@ -371,11 +394,15 @@ function normalizeLinePunctuationSpacing(line: string): string {
  * so we can verify zero words were added, deleted, or rewritten.
  */
 export function buildWordPreservationSkeleton(text: string): string {
-  return String(text || '')
+  const unified = String(text || '')
     .replace(/\u064a/g, 'ی')
     .replace(/\u0643/g, 'ک')
     .replace(/\u0649(?!\u0670)/g, 'ی')
-    .replace(/\u06c0/g, 'ه\u0654')
+    .replace(/\u06c0/g, 'ه\u0654');
+  // Treat standalone silent-heh ezafe forms ("درباره ی", "درباره‌ی", "دربارهٔ", "دربارهۀ")
+  // as orthographically equivalent before stripping whitespace, without affecting joined words like "ماهی".
+  const ezafeNormalized = normalizeSilentHehEzafe(unified);
+  return ezafeNormalized
     .replace(/[\s\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '')
     .replace(/[.,;،؛:?؟!«»"'()[\]{}\-—–…·•*\\/|]/g, '');
 }

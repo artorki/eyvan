@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Menu, Moon, Search, SlidersHorizontal, Sun, X } from 'lucide-react';
 import { AssistantView } from './components/AssistantView';
 import { BookPoemsView } from './components/BookPoemsView';
@@ -18,7 +18,7 @@ import { SearchStudio } from './components/SearchStudio';
 import { ShareCardModal } from './components/ShareCardModal';
 import { SupplementaryResourcesView } from './components/SupplementaryResourcesView';
 import { TypographyDrawer } from './components/TypographyDrawer';
-import { useHashRouter } from './hooks/useHashRouter';
+import { useHashRouter, type AppRoute } from './hooks/useHashRouter';
 import { useReaderSettings } from './hooks/useReaderSettings';
 import type { AssistantPoemContext } from './services/assistantService';
 import { loadManifest } from './services/corpusService';
@@ -27,6 +27,13 @@ import type { CorpusManifest, SearchResultItem, ShareCardSubject } from './types
 import type { ForYouCardItem } from './utils/forYouEngine';
 
 export function App() {
+  const searchScrollYRef = useRef(0);
+  const handleBeforeNavigate = useCallback((currentRoute: AppRoute) => {
+    if (currentRoute.view === 'search') {
+      searchScrollYRef.current = window.scrollY;
+    }
+  }, []);
+
   const {
     route,
     navigateHome,
@@ -34,7 +41,7 @@ export function App() {
     navigateToPoet,
     navigateToBook,
     navigateToPoem,
-  } = useHashRouter();
+  } = useHashRouter({ onBeforeNavigate: handleBeforeNavigate });
   const {
     settings,
     activeFontFamily,
@@ -58,7 +65,24 @@ export function App() {
   const [shareSubject, setShareSubject] = useState<ShareCardSubject | null>(null);
   const [assistantContext, setAssistantContext] = useState<AssistantPoemContext | null>(null);
   const [assistantLaunchKey, setAssistantLaunchKey] = useState(0);
+  const [hasVisitedSearch, setHasVisitedSearch] = useState(route.view === 'search');
   const prevRouteViewRef = useRef(route.view);
+
+  useEffect(() => {
+    if (route.view === 'search') {
+      setHasVisitedSearch(true);
+    }
+  }, [route.view]);
+
+  useLayoutEffect(() => {
+    if (route.view === 'search') {
+      window.scrollTo({ top: searchScrollYRef.current, behavior: 'instant' });
+    }
+  }, [route.view]);
+
+  const handleSearchScrollReset = useCallback(() => {
+    searchScrollYRef.current = 0;
+  }, []);
 
   useEffect(() => {
     if (prevRouteViewRef.current === 'assistant' && route.view !== 'assistant') {
@@ -214,6 +238,7 @@ export function App() {
           <button
             type="button"
             className="brand-anchor"
+            data-home={route.view === 'home'}
             onClick={navigateHome}
             aria-label="ایوان — صفحهٔ اصلی"
           >
@@ -384,9 +409,7 @@ export function App() {
           onNavigateHome={navigateHome}
           onNavigateSection={navigateSection}
         />
-      ) : route.view === 'search' ? (
-        <SearchStudio manifest={manifest} onOpenPoem={navigateToPoem} />
-      ) : route.view === 'moshaereh' ? (
+      ) : route.view === 'search' ? null : route.view === 'moshaereh' ? (
         <MoshaerehStudio manifest={manifest} onOpenPoem={navigateToPoem} />
       ) : route.view === 'fal' ? (
         <FalHafezStudio manifest={manifest} settings={settings} onOpenPoem={navigateToPoem} />
@@ -433,6 +456,16 @@ export function App() {
             بازگشت به پیشخان
           </button>
         </main>
+      )}
+
+      {/* Keep SearchStudio mounted after first visit so search state, worker session, and page persist across poem navigation */}
+      {!loading && !error && manifest && hasVisitedSearch && (
+        <SearchStudio
+          manifest={manifest}
+          hidden={route.view !== 'search'}
+          onOpenPoem={navigateToPoem}
+          onSearchReset={handleSearchScrollReset}
+        />
       )}
 
       {/* Subtle Site Footer */}

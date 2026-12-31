@@ -105,7 +105,9 @@ export function MarginaliaPanel({
           <BookMarked size={15} style={{ color: 'var(--accent-jade)' }} />
           <h2 className="marginalia-title">
             {state.kind === 'word'
-              ? `معنی واژه: «${state.word}»`
+              ? state.word
+                ? `معنی واژه: «${state.word}»`
+                : 'معنی واژه'
               : state.kind === 'poem'
                 ? 'معنی و شرح شعر'
                 : `عروض و شرح بیت ${toPersianDigits(state.coupletIndex + 1)}`}
@@ -166,6 +168,15 @@ export function MarginaliaPanel({
                   <p className="marginalia-text">{state.entry.literary_sense}</p>
                 </div>
               )}
+            </div>
+          ) : !state.word ? (
+            <div className="marginalia-section">
+              <div className="marginalia-hint-box">
+                <p className="marginalia-muted">
+                  روی هر واژه از شعر بزنید یا واژهٔ مورد نظر خود را در کادر بالا جستجو کنید تا معنی
+                  آن در لغت‌نامهٔ آفلاین نمایش داده شود.
+                </p>
+              </div>
             </div>
           ) : (
             <div className="marginalia-section">
@@ -464,7 +475,7 @@ export function MarginaliaPanel({
               )}
           </div>
         ) : null}
-        {onSuggestCorrection && (
+        {onSuggestCorrection && (state.kind !== 'word' || Boolean(state.word)) && (
           <div style={{ marginTop: '1.15rem', paddingTop: '0.9rem', borderTop: '1px solid var(--border-subtle)' }}>
             <button
               type="button"

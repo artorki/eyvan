@@ -551,14 +551,24 @@ export async function proofreadOrthographyWithAi(
     };
   }
 
+  // If the server returned a deterministic fallback (e.g. older GAS deployment missing silent-heh ezafe),
+  // apply our richer client-side deterministic pass while keeping strict word preservation.
+  let finalText = candidate;
+  if (json.source !== 'ai') {
+    const refined = proofreadPersianOrthography(candidate);
+    if (refined.changed && verifyWordPreservation(rawText, refined.text)) {
+      finalText = refined.text;
+    }
+  }
+
   const notes = Array.isArray(json.notes)
     ? json.notes.map((n) => String(n).trim()).filter(Boolean).slice(0, 6)
     : undefined;
 
   return {
     ok: true,
-    text: candidate,
-    changed: candidate !== rawText,
+    text: finalText,
+    changed: finalText !== rawText,
     source: json.source === 'ai' ? 'ai' : 'deterministic',
     guardRejected: Boolean(json.guardRejected),
     modelUsed: typeof json.modelUsed === 'string' ? json.modelUsed : undefined,

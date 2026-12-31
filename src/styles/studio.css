@@ -370,6 +370,10 @@
 }
 
 /* 3. Ritualistic Fal-e Hafez */
+.fal-workspace {
+  flex: 1;
+}
+
 .fal-canvas {
   container-type: inline-size;
   flex: 1;
@@ -377,6 +381,12 @@
   width: 100%;
   margin: 0 auto;
   padding: 2.25rem 2.25rem 4.5rem;
+}
+
+@media (max-width: 820px) {
+  .fal-canvas {
+    padding: 1.5rem 0.75rem 4.5rem;
+  }
 }
 
 .fal-intention-stage {

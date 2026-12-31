@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 export type AppSection =
   | 'poets'
@@ -121,47 +121,63 @@ export function buildPoemDeepLink(poetSlug: string, poemId: string, coupletIndex
   return `#/poem/${encodeURIComponent(poetSlug)}/${encodeURIComponent(poemId)}${suffix}`;
 }
 
-export function useHashRouter() {
+export interface HashRouterOptions {
+  onBeforeNavigate?: (currentRoute: AppRoute) => void;
+}
+
+export function useHashRouter(options?: HashRouterOptions) {
   const [route, setRoute] = useState<AppRoute>(() => parseHash(window.location.hash));
+  const routeRef = useRef(route);
+  routeRef.current = route;
+  const onBeforeNavigateRef = useRef(options?.onBeforeNavigate);
+  onBeforeNavigateRef.current = options?.onBeforeNavigate;
+
+  const commitHash = useCallback((nextHash: string) => {
+    onBeforeNavigateRef.current?.(routeRef.current);
+    window.location.hash = nextHash;
+  }, []);
 
   useEffect(() => {
     const onHashChange = () => {
-      setRoute(parseHash(window.location.hash));
-      window.scrollTo({ top: 0 });
+      const nextRoute = parseHash(window.location.hash);
+      setRoute(nextRoute);
+      if (nextRoute.view !== 'search') {
+        window.scrollTo({ top: 0 });
+      }
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
   const navigateHome = useCallback(() => {
-    window.location.hash = '#/';
-  }, []);
+    commitHash('#/');
+  }, [commitHash]);
 
   const navigateSection = useCallback((section: AppSection) => {
-    window.location.hash = `#/${section}`;
-  }, []);
+    commitHash(`#/${section}`);
+  }, [commitHash]);
 
   const navigateToPoet = useCallback((poetSlug: string) => {
-    window.location.hash = buildPoetHash(poetSlug);
-  }, []);
+    commitHash(buildPoetHash(poetSlug));
+  }, [commitHash]);
 
   const navigateToBook = useCallback((poetSlug: string, bookSlug: string) => {
-    window.location.hash = buildPoetHash(poetSlug, bookSlug);
-  }, []);
+    commitHash(buildPoetHash(poetSlug, bookSlug));
+  }, [commitHash]);
 
   const navigateToPoem = useCallback(
     (poetSlug: string, bookSlug?: string, poemId?: string, coupletIndex?: number) => {
       if (bookSlug && poemId) {
-        window.location.hash = buildPoetHash(poetSlug, bookSlug, poemId, coupletIndex);
+        commitHash(buildPoetHash(poetSlug, bookSlug, poemId, coupletIndex));
       } else if (poemId) {
-        window.location.hash = buildPoemDeepLink(poetSlug, poemId, coupletIndex);
+        commitHash(buildPoemDeepLink(poetSlug, poemId, coupletIndex));
       } else if (bookSlug) {
-        window.location.hash = buildPoetHash(poetSlug, bookSlug);
+        commitHash(buildPoetHash(poetSlug, bookSlug));
       } else {
-        window.location.hash = buildPoetHash(poetSlug);
+        commitHash(buildPoetHash(poetSlug));
       }
     },
-    [],
+    [commitHash],
   );
 
   return {

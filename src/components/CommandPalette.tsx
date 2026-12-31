@@ -32,6 +32,8 @@ export function CommandPalette({ open, prewarm = false, manifest, onClose, onSel
   const workerRef = useRef<Worker | null>(null);
   const reqIdRef = useRef(0);
   const pendingAdvancePageRef = useRef<number | null>(null);
+  const lastSearchedQueryRef = useRef<string>('');
+  const resultsScrollTopRef = useRef(0);
 
   // Initialize search Web Worker once when Command Palette is opened or prewarmed
   useEffect(() => {
@@ -92,24 +94,19 @@ export function CommandPalette({ open, prewarm = false, manifest, onClose, onSel
     };
   }, []);
 
-  // Focus input on open
+  // Focus input and restore results scroll position on open (preserve last search state across close)
   useEffect(() => {
-    if (open) {
-      setSelectedIdx(0);
-      window.setTimeout(() => inputRef.current?.focus(), 20);
-    } else {
-      const nextId = ++reqIdRef.current;
-      workerRef.current?.postMessage({ type: 'cancel', requestId: nextId });
-      setQuery('');
-      setPoemResults([]);
-      setPoemTotalMatches(0);
-      setPoemPoetCount(0);
-      setPoemHasMore(false);
-      setPoemLimit(BUFFER_STEP);
-      setCurrentPage(1);
-      pendingAdvancePageRef.current = null;
-      setIsSearchingPoems(false);
-    }
+    if (!open) return;
+    const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 20);
+    const rafId = window.requestAnimationFrame(() => {
+      if (resultsRef.current) {
+        resultsRef.current.scrollTop = resultsScrollTopRef.current;
+      }
+    });
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.cancelAnimationFrame(rafId);
+    };
   }, [open]);
 
   // Instant synchronous poet matching
@@ -134,13 +131,14 @@ export function CommandPalette({ open, prewarm = false, manifest, onClose, onSel
     }));
   }, [manifest.poets, query]);
 
-  // Trigger Web Worker poem search when normalized query >= 2 chars
+  // Trigger Web Worker poem search when normalized query >= 2 chars and query changed
   useEffect(() => {
     if (!open) return;
     const trimmed = query.trim();
     if (normalizePersian(trimmed).length < 2 || !workerRef.current) {
       const cancelId = ++reqIdRef.current;
       workerRef.current?.postMessage({ type: 'cancel', requestId: cancelId });
+      lastSearchedQueryRef.current = '';
       setPoemResults([]);
       setPoemTotalMatches(0);
       setPoemPoetCount(0);
@@ -152,12 +150,17 @@ export function CommandPalette({ open, prewarm = false, manifest, onClose, onSel
       return;
     }
 
+    if (trimmed === lastSearchedQueryRef.current) {
+      return;
+    }
+
     const nextReqId = ++reqIdRef.current;
     setPoemLimit(BUFFER_STEP);
     setCurrentPage(1);
     pendingAdvancePageRef.current = null;
     setIsSearchingPoems(true);
     const timer = window.setTimeout(() => {
+      lastSearchedQueryRef.current = trimmed;
       workerRef.current?.postMessage({
         type: 'query',
         requestId: nextReqId,
@@ -221,6 +224,7 @@ export function CommandPalette({ open, prewarm = false, manifest, onClose, onSel
     setSelectedIdx(0);
     setCurrentPage(1);
     pendingAdvancePageRef.current = null;
+    resultsScrollTopRef.current = 0;
   }, [query]);
 
   useEffect(() => {
@@ -285,7 +289,14 @@ export function CommandPalette({ open, prewarm = false, manifest, onClose, onSel
           </button>
         </div>
 
-        <div ref={resultsRef} className="command-results" role="listbox">
+        <div
+          ref={resultsRef}
+          className="command-results"
+          role="listbox"
+          onScroll={(e) => {
+            resultsScrollTopRef.current = e.currentTarget.scrollTop;
+          }}
+        >
           {pageItems.length === 0 && !isSearchingPoems ? (
             <div style={{ padding: '2rem 1rem', textAlign: 'center', color: 'var(--ink-muted)' }}>
               نتیجه‌ای برای «{query}» یافت نشد.
